@@ -125,10 +125,7 @@
       if (draft?.form.dataset.collection === 'tasks' && !draft.pending && !draft.retryPayload && !draft.confirmedId) {
         refreshChoices(draft.form);
       }
-      if (activeConflict && dialog.open) {
-        const { details, entry, collection } = activeConflict;
-        showCurrent(details, entry, collection);
-      }
+      if (activeConflict && dialog.open) refreshConflict(activeConflict);
     }
     data.subscribe(refreshDraftContext);
 
@@ -222,9 +219,23 @@
       return unresolved;
     }
 
-    function showConflict(details, entry, collection) {
-      activeConflict = entry ? { details, entry, collection } : undefined;
-      if (showCurrent(details, entry, collection)) void data.refresh();
+    function refreshConflict(conflict) {
+      const { collection, id, details, error, submit, current } = conflict;
+      const record = data.state().snapshot[collection].find(entry => entry.id === id);
+      if (!record || (current && record.version > current.version)) conflict.current = record ?? null;
+      if (!conflict.current) {
+        activeConflict = undefined;
+        submit.disabled = true;
+        error.textContent = 'Запись удалена или недоступна.';
+        error.hidden = false;
+      }
+      return showCurrent(details, conflict.current, collection);
+    }
+
+    function showConflict(conflict) {
+      activeConflict = conflict;
+      if (refreshConflict(conflict)) void data.refresh();
+      return conflict;
     }
 
     function mountAvatar(form) {
@@ -290,13 +301,13 @@
       let requestId;
       let expected = editing;
       let conflict;
-      let unavailable = false;
 
       accept.hidden = false;
       accept.addEventListener('click', () => {
+        if (!conflict?.current) return;
         const localChanges = changesSince(formValues(form), draft.initial);
-        expected = conflict;
-        draft.initial = recordValues(collection, conflict);
+        expected = conflict.current;
+        draft.initial = recordValues(collection, expected);
         fillValues(collection, form, { ...draft.initial, ...localChanges });
         paintAvatar?.();
         conflict = activeConflict = undefined;
@@ -315,7 +326,7 @@
 
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (draft?.form !== form || draft.pending || conflict || unavailable) return;
+        if (draft?.form !== form || draft.pending || conflict) return;
         let payload = draft.retryPayload;
         if (!draft.confirmedId && !payload) {
           const values = formValues(form);
@@ -350,19 +361,17 @@
           refreshDraftContext();
           if (draft.confirmedId) cancel.textContent = 'Закрыть';
           cancel.disabled = false;
-          if ('current' in problem) {
-            conflict = problem.current;
-            unavailable = !conflict;
-            showConflict(details, conflict, collection);
-          }
-          updateWarning();
-          submit.disabled = Boolean(conflict) || unavailable;
           submit.textContent = draft.confirmedId ? 'Обновить список'
             : draft.retryPayload ? 'Повторить сохранение' : saveLabel;
           error.textContent = draft.retryPayload
             ? problem.message + ' Повторите сохранение с теми же данными.' : problem.message;
           error.hidden = false;
-          (conflict ? details.querySelector('summary') : unavailable ? cancel : submit).focus();
+          if ('current' in problem) {
+            conflict = showConflict({ collection, id: expected.id, details, error, submit, current: problem.current });
+          }
+          updateWarning();
+          submit.disabled = Boolean(conflict);
+          (conflict?.current ? details.querySelector('summary') : conflict ? cancel : submit).focus();
           return;
         }
         finishDraft();
@@ -410,11 +419,12 @@
         const caption = captions[collection];
         if (collection !== 'tasks') form.querySelector('.entry-note').textContent =
           'У связанных задач очистится соответствующее поле.';
-        let expected = entry;
+        let conflict;
 
         cancel.addEventListener('click', () => dialog.close());
         form.addEventListener('submit', async event => {
           event.preventDefault();
+          const expected = conflict ? conflict.current : entry;
           if (!expected || removing) return;
           removing = submit.disabled = cancel.disabled = true;
           try {
@@ -425,13 +435,15 @@
             error.textContent = problem.message;
             error.hidden = false;
             if ('current' in problem) {
-              expected = problem.current;
-              showConflict(details, expected, collection);
-              if (expected) submit.textContent = 'Удалить актуальную версию';
+              conflict ??= { collection, id: entry.id, details, error, submit, current: problem.current };
+              showConflict(conflict);
+              if (conflict.current) submit.textContent = 'Удалить актуальную версию';
+            } else if (conflict?.current === null) {
+              refreshConflict(conflict);
             }
           } finally {
             removing = cancel.disabled = false;
-            submit.disabled = !expected;
+            submit.disabled = conflict?.current === null;
           }
         });
         showDialog(`${caption.remove} «${entry.title ?? entry.name}»?`, form, cancel);

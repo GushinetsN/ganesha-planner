@@ -373,6 +373,87 @@ test('a stale task edit keeps the draft and lets the owner compare the saved ver
     .toBe('Сохранено первым профилем');
 }, 30_000);
 
+for (const removing of [false, true]) {
+  for (const deleted of [false, true]) {
+    const action = removing ? 'removal' : 'edit';
+    test(`a task ${action} conflict follows a snapshot with ${deleted ? 'a deletion' : 'a newer version'}`, async () => {
+      const task = await seedTask('Задача до конфликта');
+      const page = await newPage();
+      await openPlanner(page);
+      await section(page, 'Задачи');
+      if (removing) await page.getByRole('button', { name: 'Удалить задачу', exact: true }).click();
+      const dialog = removing ? page.getByRole('dialog', { name: /Удалить задачу/ }) : await editTask(page);
+      const description = dialog.getByLabel('Описание');
+      const accept = dialog.getByRole('button', { name: 'Использовать актуальную версию' });
+      const save = dialog.getByRole('button', { name: 'Сохранить', exact: true });
+      const remove = dialog.getByRole('button', { name: 'Удалить актуальную версию' });
+      if (!removing) await description.fill('Мой черновик');
+
+      const url = new URL('/api/tasks/' + task.id, server.url);
+      async function updateTitle(version: number, title: string) {
+        const response = await page.request.patch(url.href, {
+          headers: { 'If-Match': '"' + version + '"' }, data: { title },
+        });
+        expect(response.status()).toBe(200);
+      }
+      await updateTitle(1, 'Версия из ответа о конфликте');
+      const method = removing ? 'DELETE' : 'PATCH';
+      const [conflict] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === method),
+        removing ? dialog.getByRole('button', { name: 'Удалить', exact: true }).click() : save.click(),
+      ]);
+      expect(conflict.status()).toBe(412);
+      await dialog.getByText('Актуальная запись', { exact: true }).click();
+      const values = dialog.locator('.entry-current');
+      await values.getByText('Версия из ответа о конфликте', { exact: true }).waitFor();
+
+      const updatedTitle = 'Версия из нового снимка';
+      if (deleted) {
+        expect((await page.request.delete(url.href, { headers: { 'If-Match': '"2"' } })).status()).toBe(204);
+      } else {
+        await updateTitle(2, updatedTitle);
+      }
+      const snapshot = page.waitForResponse('**/api/planner');
+      await returnToTab(page);
+      expect((await snapshot).status()).toBe(200);
+
+      const list = page.locator('.tasks-list');
+      if (deleted) {
+        await list.locator('[data-task-id]').waitFor({ state: 'detached' });
+        expect(await dialog.getByRole('alert').textContent()).toBe('Запись удалена или недоступна.');
+        expect(await values.isVisible()).toBe(false);
+        expect(await (removing ? remove : save).isDisabled()).toBe(true);
+        if (!removing) {
+          expect(await description.inputValue()).toBe('Мой черновик');
+          expect(await accept.isVisible()).toBe(false);
+        }
+        return;
+      }
+
+      await list.getByText(updatedTitle, { exact: true }).waitFor({ state: 'attached' });
+      const shown = await values.locator('dd').allTextContents();
+      expect(shown).toContain(updatedTitle);
+      expect(shown).not.toContain('Версия из ответа о конфликте');
+      expect((await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } })).version).toBe(3);
+      if (!removing) {
+        await accept.click();
+        expect(await dialog.getByLabel('Название').inputValue()).toBe(updatedTitle);
+        expect(await description.inputValue()).toBe('Мой черновик');
+      }
+      const [written] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === method),
+        (removing ? remove : save).click(),
+      ]);
+      expect(written.request().headers()['if-match']).toBe('"3"');
+      expect(written.status()).toBe(removing ? 204 : 200);
+      await dialog.waitFor({ state: 'hidden' });
+      const saved = await databaseClient.task.findUnique({ where: { id: task.id } });
+      if (removing) expect(saved).toBeNull();
+      else expect(saved).toMatchObject({ title: updatedTitle, description: 'Мой черновик', version: 4 });
+    }, 30_000);
+  }
+}
+
 test('task editor discards only after confirmation and confirmed delete clears views', async () => {
   const task = await seedTask('Отмена и удаление');
   const page = await newPage();
