@@ -1136,6 +1136,64 @@ test('a live task form refreshes reference options without dropping a deleted ch
     .toMatchObject({ description: 'Мой текст', project: { title: 'Другой проект' }, owner: { name: 'Другой человек' } });
 }, 30_000);
 
+test('deleted original links do not block saving only the task description', async () => {
+  const { plannerId, project, person } = await seedLinks('Исходный проект', 'Исходный ответственный');
+  const task = await databaseClient.task.create({ data: {
+    plannerId, title: 'Задача со сменой связей', projectId: project.id, ownerId: person.id,
+  } });
+  const first = await newPage();
+  const second = await newPage();
+  await openPlanner(first);
+  await section(first, 'Задачи');
+  const editor = await editTask(first);
+  const description = editor.getByLabel('Описание');
+  const projectSelect = editor.getByLabel('Проект', { exact: true });
+  const ownerSelect = editor.getByLabel('Ответственный', { exact: true });
+  const save = editor.getByRole('button', { name: 'Сохранить' });
+  const draft = { description: 'Описание из черновика' };
+  await description.fill(draft.description);
+
+  const { project: replacementProject, person: replacementOwner } = await seedLinks('Новый проект', 'Новый ответственный');
+  const taskUrl = new URL('/api/tasks/' + task.id, server.url).href;
+  const removedProject = await second.request.delete(new URL('/api/projects/' + project.id, server.url).href, {
+    headers: { 'If-Match': '"1"' },
+  });
+  expect(removedProject.status()).toBe(204);
+  const removedOwner = await second.request.delete(new URL('/api/people/' + person.id, server.url).href, {
+    headers: { 'If-Match': '"1"' },
+  });
+  expect(removedOwner.status()).toBe(204);
+  const links = { projectId: replacementProject.id, ownerId: replacementOwner.id };
+  const reassigned = await second.request.patch(taskUrl, { headers: { 'If-Match': '"3"' }, data: links });
+  expect(reassigned.status()).toBe(200);
+  await returnToTab(first);
+  await projectSelect.locator('option').filter({ hasText: 'Новый проект' }).waitFor({ state: 'attached' });
+  await ownerSelect.locator('option').filter({ hasText: 'Новый ответственный' }).waitFor({ state: 'attached' });
+  expect(await projectSelect.inputValue()).toBe(project.id);
+  expect(await ownerSelect.inputValue()).toBe(person.id);
+
+  const waitForPatch = () => first.waitForResponse(response =>
+    response.url() === taskUrl && response.request().method() === 'PATCH');
+  const [conflict] = await Promise.all([waitForPatch(), save.click()]);
+  expect(conflict.status()).toBe(412);
+  expect(conflict.request().headers()['if-match']).toBe('"1"');
+  expect(conflict.request().postDataJSON()).toEqual(draft);
+
+  await editor.getByText('Актуальная запись', { exact: true }).click();
+  await editor.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+  expect(await description.inputValue()).toBe(draft.description);
+  expect(await projectSelect.inputValue()).toBe(links.projectId);
+  expect(await ownerSelect.inputValue()).toBe(links.ownerId);
+
+  const [saved] = await Promise.all([waitForPatch(), save.click()]);
+  expect(saved.status()).toBe(200);
+  expect(saved.request().headers()['if-match']).toBe('"4"');
+  expect(saved.request().postDataJSON()).toEqual(draft);
+  await editor.waitFor({ state: 'hidden' });
+  expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } }))
+    .toMatchObject({ version: 5, ...draft, ...links });
+}, 30_000);
+
 const beforeMidnight = new Date('2026-11-28T16:59:58Z');
 const afterMidnight = new Date('2026-11-28T17:00:02Z');
 

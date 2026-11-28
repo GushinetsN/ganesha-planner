@@ -91,18 +91,18 @@
       statusTimer = setTimeout(() => { status.textContent = ''; }, 3500);
     }
 
-    function refreshChoices(form) {
+    function refreshChoices(form, baseline) {
       const { people, projects } = window.plannerData.entries();
       const project = form.elements.namedItem('project');
       const owner = form.elements.namedItem('owner');
       const hint = form.querySelector('[data-reference-hint]');
       const groups = [
-        [project, projects, 'Выбранный проект недоступен. Выберите другой проект или «Без проекта».'],
-        [owner, people, 'Выбранный ответственный недоступен. Выберите другого человека или «Не назначен».'],
+        [project, projects, baseline?.projectId, 'Выбранный проект недоступен. Выберите другой проект или «Без проекта».'],
+        [owner, people, baseline?.ownerId, 'Выбранный ответственный недоступен. Выберите другого человека или «Не назначен».'],
       ];
 
       const messages = [];
-      for (const [select, entries, message] of groups) {
+      for (const [select, entries, original, message] of groups) {
         const selected = select.selectedOptions[0];
         const value = select.value;
         const options = entries.slice().sort((a, b) => names(a.name, b.name))
@@ -112,11 +112,12 @@
           selected.dataset.name ??= selected.text;
           selected.textContent = 'Недоступно — ' + selected.dataset.name;
           options.push(selected);
-          messages.push(message);
         }
         select.replaceChildren(select.options[0], ...options);
         select.value = value;
-        select.setCustomValidity(missing ? message : '');
+        const invalid = missing && value !== original;
+        if (invalid) messages.push(message);
+        select.setCustomValidity(invalid ? message : '');
       }
       hint.textContent = messages.join(' ');
       hint.hidden = !messages.length;
@@ -124,7 +125,7 @@
 
     function refreshDraftContext() {
       if (draft?.form.dataset.collection === 'tasks' && !draft.pending && !draft.retryPayload && !draft.confirmedId) {
-        refreshChoices(draft.form);
+        refreshChoices(draft.form, draft.initial);
       }
       if (activeConflict && dialog.open) refreshConflict(activeConflict);
     }
@@ -167,7 +168,7 @@
       return { title, description };
     }
 
-    function fillValues(collection, form, values) {
+    function fillValues(collection, form, values, baseline = values) {
       for (const [key, value] of Object.entries(values)) {
         const control = form.elements.namedItem(controlNames[key] ?? key);
         if (control instanceof HTMLSelectElement && value &&
@@ -176,7 +177,7 @@
         }
         control.value = key === 'tags' ? value.join(', ') : value ?? '';
       }
-      if (collection === 'tasks') refreshChoices(form);
+      if (collection === 'tasks') refreshChoices(form, baseline);
       // Form controls can normalize text when displaying a stored value.
       renderedValues.set(form, { fields: new FormData(form), values });
     }
@@ -304,7 +305,7 @@
         const localChanges = changesSince(formValues(form), draft.initial);
         expected = conflict.current;
         draft.initial = recordValues(collection, expected);
-        fillValues(collection, form, { ...draft.initial, ...localChanges });
+        fillValues(collection, form, { ...draft.initial, ...localChanges }, draft.initial);
         paintAvatar?.();
         conflict = activeConflict = undefined;
         updateWarning();
