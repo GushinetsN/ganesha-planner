@@ -71,7 +71,7 @@
   }
 
   async function readSnapshot(started, startedAt) {
-    if (!state.snapshot || state.error) publish({ ...state, loading: true, error: '' });
+    if (!state.snapshot) publish({ ...state, loading: true, error: '' });
     try {
       const snapshot = await request('/api/planner', { cache: 'no-store' });
       if (started !== latest) return;
@@ -85,7 +85,9 @@
         ? state.entries : present(snapshot);
       publish({ snapshot, entries, loading: false, error: '' });
     } catch (error) {
-      if (started === latest) publish({ ...state, loading: false, error: error.message });
+      if (started !== latest) return;
+      if (state.snapshot && performance.now() >= dayEndsAt) scheduleRead(30_000);
+      publish({ ...state, loading: false, error: error.message });
     } finally {
       if (latest === started) activeRead = null;
     }
@@ -112,7 +114,7 @@
   function applyWrite(snapshot) {
     const refreshAfterWrite = activeRead !== null;
     ++latest;
-    publish({ snapshot, entries: present(snapshot), loading: false, error: '' });
+    publish({ ...state, snapshot, entries: present(snapshot), loading: false });
     if (refreshAfterWrite) void refresh();
   }
 

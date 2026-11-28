@@ -886,6 +886,44 @@ test('a delayed selection for yesterday cannot be shown after midnight', async (
   }
 }, 30_000);
 
+test('the open planner retries a failed midnight refresh after a task is saved', async () => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  await openPlanner(page);
+  const yesterday = page.locator(`.calendar-day[data-day="${today}"][aria-current="date"]`);
+  await yesterday.waitFor();
+
+  let online = false;
+  let reads = 0;
+  await page.route('**/api/planner', async route => {
+    ++reads;
+    if (online) await route.continue();
+    else await route.abort();
+  });
+
+  serverTime = afterMidnight;
+  await page.clock.runFor(4000);
+  const retry = page.getByRole('button', { name: 'Повторить загрузку' });
+  await retry.waitFor();
+  await page.clock.runFor(5000);
+  expect(reads).toBe(1);
+
+  online = true;
+  const form = await openTaskForm(page, 'Задача после полуночи');
+  await form.getByRole('button', { name: 'Создать' }).click();
+  await form.waitFor({ state: 'hidden' });
+  await page.getByText('Задача сохранена', { exact: true }).waitFor();
+  expect(await retry.isVisible()).toBe(true);
+  await section(page, 'Календарь');
+  await yesterday.waitFor();
+
+  await page.clock.runFor(30_000);
+  await page.locator(`.calendar-day[data-day="${date}"][aria-current="date"]`).waitFor();
+  await page.locator('#planner-load').waitFor({ state: 'hidden' });
+  expect(reads).toBe(2);
+}, 30_000);
+
 test('adopting a current project version rebases visible fields and lets the user restore its old name', async () => {
   const { project } = await seedLinks('Старое название', 'Участник');
   const first = await newPage();
