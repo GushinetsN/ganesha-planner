@@ -20,7 +20,7 @@
 
   window.plannerSections ??= {};
   window.plannerSections.tasks = (root, {
-    tasks, people, projects, today, selection = {}, navigate, mountInlineEntry, leaveDraft,
+    tasks, people, projects, today, selection = {}, navigate, mountInlineEntry, leaveDraft, editTask, removeTask,
   }) => {
     root.innerHTML = `
       <div class="planner-tasks planner-records">
@@ -58,6 +58,14 @@
           <div class="records-core tasks-detail-body" hidden>
             <header class="records-card-heading">
               <h3 class="records-title tasks-detail-title" aria-live="polite"></h3>
+              <div class="planner-card-actions" role="group" aria-label="Действия с задачей">
+                <button class="planner-icon-action records-card-action tasks-edit" type="button" aria-label="Редактировать задачу" aria-haspopup="dialog">
+                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
+                </button>
+                <button class="planner-icon-action records-card-action tasks-delete" type="button" aria-label="Удалить задачу" aria-haspopup="dialog">
+                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
+                </button>
+              </div>
             </header>
             <div class="records-copy records-scroll">
               <p class="tasks-detail-meta"></p>
@@ -119,6 +127,8 @@
     const noProject = related.querySelector('.tasks-no-project');
     let selectedTask = tasks.find(task => task.id === selection.task);
     let activeTag = selection.tag ?? '';
+    details.querySelector('.tasks-edit').addEventListener('click', () => editTask(selectedTask));
+    details.querySelector('.tasks-delete').addEventListener('click', () => removeTask(selectedTask));
     ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.ownerId }));
     projectLink.addEventListener('click', () => navigate('projects', { project: selectedTask.projectId }));
     const openNewEntry = mountInlineEntry({

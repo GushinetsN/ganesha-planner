@@ -45,7 +45,8 @@
   const sectionBody = document.querySelector('#section-body');
   const data = window.plannerData;
   const card = window.createPlannerTaskCard(planner, ganesha,
-    (tag, task) => navigateSection('tasks', { tag, task: task.id }));
+    (tag, task) => navigateSection('tasks', { tag, task: task.id }),
+    task => creation.openEdit(task), task => creation.openRemoval(task));
   const calendar = window.createPlannerCalendar(sectionTitle, card.open, data.entries);
   const creation = window.createPlannerEntryCard(planner,
     entry => navigateSection('tasks', { task: entry.id }));
@@ -191,6 +192,7 @@
     currentSection = mountSection?.(sectionBody, {
       ...data.entries(), selection, navigate: navigateSection,
       mountInlineEntry: creation.mountInline, leaveDraft: creation.leaveDraft,
+      editTask: creation.openEdit, removeTask: creation.openRemoval,
     });
     content.scrollTop = 0;
   }

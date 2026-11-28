@@ -114,6 +114,12 @@
       <header class="task-card-heading">
         <h2 id="task-title"></h2>
         <div class="planner-card-actions" role="group" aria-label="Действия с карточкой задачи">
+          <button type="button" class="task-icon task-edit" aria-label="Редактировать задачу" aria-haspopup="dialog">
+            <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
+          </button>
+          <button type="button" class="task-icon task-remove" aria-label="Удалить задачу" aria-haspopup="dialog">
+            <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
+          </button>
           <button type="button" class="task-icon task-close" aria-label="Закрыть карточку" autofocus>
             <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
           </button>
@@ -136,6 +142,14 @@
         <div class="task-description"><dt>Описание</dt><dd id="task-description"></dd></div>
         <div class="task-labels"><dt>Метки</dt><dd><ul class="planner-tags" id="task-tags"></ul></dd></div>
       </dl>
+    </dialog>
+    <dialog class="task-card entry-card" id="entry-card" aria-labelledby="entry-title">
+      <header class="task-card-heading">
+        <h2 id="entry-title"></h2>
+        <button type="button" class="task-icon task-close" aria-label="Закрыть форму" data-entry-close>
+          <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
+        </button>
+      </header>
     </dialog>
     <dialog class="task-card entry-card" id="draft-discard" aria-labelledby="draft-discard-title" aria-describedby="draft-discard-description">
       <h2 id="draft-discard-title">Несохранённые изменения</h2>
@@ -183,6 +197,23 @@
           <button class="planner-action planner-action--primary" type="submit">Создать</button>
         </div>
       </form>
+    </template>
+    <template id="entry-removal-template">
+      <form class="entry-form">
+        <p class="entry-note">Запись исчезнет из календаря и списков.</p>
+        <p class="entry-error" role="alert" hidden></p>
+        <div class="entry-actions">
+          <button class="planner-action" type="button" data-entry-cancel>Отмена</button>
+          <button class="planner-action planner-action--danger" type="submit">Удалить</button>
+        </div>
+      </form>
+    </template>
+    <template id="entry-conflict-template">
+      <details class="entry-conflict" hidden>
+        <summary>Актуальная запись</summary>
+        <dl class="entry-current"></dl>
+        <button class="planner-action" type="button" data-accept-version hidden>Использовать актуальную версию</button>
+      </details>
     </template>
     <div class="experience" role="dialog" aria-modal="true" aria-label="Мандала разделов" inert>
       <div class="stage" id="stage" role="group" aria-label="Мандала разделов" tabindex="-1">

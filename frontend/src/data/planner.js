@@ -38,10 +38,16 @@
       const body = await response.json().catch(() => null);
       const problem = new Error(body?.error?.message || 'Сервер ежедневника вернул ошибку.');
       const code = body?.error?.code;
+      if (response.status === 412 && code === 'version_conflict') {
+        problem.current = body.current;
+        problem.rejected = true;
+        throw problem;
+      }
       problem.rejected = (response.status === 400 && code === 'invalid_json') ||
         (response.status === 422 && (code === 'invalid_task' || code === 'unavailable_reference'));
       throw problem;
     }
+    if (response.status === 204) return null;
     try {
       return await response.json();
     } catch {
@@ -66,23 +72,38 @@
     }
   }
 
-  async function createTask(payload) {
-    const task = await request('/api/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    // A read started before this write can contain older rows and new changes from another device.
+  function applyRecord(collection, id, entry) {
+    const previous = state.snapshot[collection].find(record => record.id === id);
+    if (entry && previous?.version > entry.version) return;
+    // Reject a read that started before the write, then fetch any concurrent remote changes.
     const refreshAfterWrite = activeRead !== null;
     ++latest;
-    const snapshot = {
-      ...state.snapshot,
-      tasks: [...state.snapshot.tasks.filter(entry => entry.id !== task.id), task]
-        .sort((a, b) => a.id.localeCompare(b.id)),
-    };
+    const records = state.snapshot[collection].filter(record => record.id !== id);
+    if (entry) records.push(entry);
+    records.sort((a, b) => a.id.localeCompare(b.id));
+    const snapshot = { ...state.snapshot, [collection]: records };
     publish({ snapshot, entries: present(snapshot), loading: false, error: '' });
     if (refreshAfterWrite) void refresh();
-    return task;
+  }
+
+  async function writeRecord(collection, payload, original) {
+    const id = original?.id;
+    const path = '/api/' + collection + (id ? '/' + id : '');
+    const headers = {};
+    if (payload) headers['Content-Type'] = 'application/json';
+    if (original) headers['If-Match'] = '"' + original.version + '"';
+    try {
+      const entry = await request(path, {
+        method: id ? (payload ? 'PATCH' : 'DELETE') : 'POST',
+        headers,
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      applyRecord(collection, entry?.id ?? id, entry);
+      return entry;
+    } catch (problem) {
+      if ('current' in problem) applyRecord(collection, id, problem.current);
+      throw problem;
+    }
   }
 
   window.plannerData = {
@@ -90,6 +111,6 @@
     entries: () => state.entries,
     subscribe: listener => changes.addEventListener('change', listener),
     refresh,
-    createTask,
+    writeRecord,
   };
 })();

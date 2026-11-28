@@ -35,7 +35,7 @@
     list.closest('.task-labels').hidden = !list.children.length;
   };
 
-  window.createPlannerTaskCard = (planner, ganesha, onTag) => {
+  window.createPlannerTaskCard = (planner, ganesha, onTag, onEdit, onRemove) => {
     const dialog = planner.querySelector('#task-card');
     const closeButton = dialog.querySelector('.task-close');
     const title = dialog.querySelector('#task-title');
@@ -122,6 +122,14 @@
     }
 
     closeButton.addEventListener('click', () => dialog.close());
+    for (const [selector, action] of [['.task-edit', onEdit], ['.task-remove', onRemove]]) {
+      dialog.querySelector(selector).addEventListener('click', () => {
+        const task = activeTask;
+        source = undefined;
+        dialog.close();
+        action(task);
+      });
+    }
     dialog.addEventListener('pointerdown', event => {
       backdropPressed = isBackdrop(event);
     });

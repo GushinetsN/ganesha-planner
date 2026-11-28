@@ -325,3 +325,78 @@ test('a POST during refresh preserves the remote task in the missed snapshot', a
     release.resolve();
   }
 }, 30_000);
+
+async function seedTask(title: string, description = 'Исходное описание') {
+  const planner = await databaseClient.planner.findFirstOrThrow();
+  return databaseClient.task.create({
+    data: {
+      plannerId: planner.id, title, description, date: new Date(date),
+      time: new Date('1970-01-01T14:10:00Z'),
+    },
+  });
+}
+
+async function editTask(page: Page) {
+  await page.getByRole('button', { name: 'Редактировать задачу' }).click();
+  return page.getByRole('dialog', { name: 'Редактировать задачу' });
+}
+
+test('a stale task edit keeps the draft and lets the owner compare the saved version', async () => {
+  const task = await seedTask('Задача для двух правок');
+  const first = await newPage();
+  const second = await newPage(true);
+  await Promise.all([openPlanner(first), openPlanner(second)]);
+  await Promise.all([section(first, 'Задачи'), section(second, 'Задачи')]);
+
+  const draft = await editTask(second);
+  await draft.getByLabel('Описание').fill('Черновик второго профиля');
+  const edit = await editTask(first);
+  await edit.getByLabel('Описание').fill('Сохранено первым профилем');
+  await edit.getByRole('button', { name: 'Сохранить' }).click();
+  await edit.waitFor({ state: 'hidden' });
+
+  const snapshot = second.waitForResponse('**/api/planner');
+  await returnToTab(second);
+  expect((await snapshot).status()).toBe(200);
+  const conflict = second.waitForResponse(response => response.request().method() === 'PATCH');
+  await draft.getByRole('button', { name: 'Сохранить' }).click();
+  expect((await conflict).status()).toBe(412);
+  expect(await draft.getByLabel('Описание').inputValue()).toBe('Черновик второго профиля');
+  await draft.getByText('Актуальная запись', { exact: true }).click();
+  await draft.getByText('Сохранено первым профилем', { exact: true }).waitFor();
+  expect((await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } })).description)
+    .toBe('Сохранено первым профилем');
+}, 30_000);
+
+test('task editor discards only after confirmation and confirmed delete clears views', async () => {
+  const task = await seedTask('Отмена и удаление');
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  const edit = await editTask(page);
+  await edit.getByLabel('Описание').fill('Оставить как черновик');
+  await edit.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await page.getByRole('button', { name: 'Продолжить редактирование' }).click();
+  expect(await edit.getByLabel('Описание').inputValue()).toBe('Оставить как черновик');
+
+  await edit.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await page.getByRole('button', { name: 'Выйти без сохранения' }).click();
+  await edit.waitFor({ state: 'hidden' });
+  await editTask(page);
+  expect(await edit.getByLabel('Описание').inputValue()).toBe('Исходное описание');
+  await edit.getByRole('button', { name: 'Отмена', exact: true }).click();
+
+  const clickDelete = () => page.getByRole('button', { name: 'Удалить задачу', exact: true }).click();
+  await clickDelete();
+  const confirm = page.getByRole('dialog', { name: /Удалить задачу/ });
+  await confirm.getByRole('button', { name: 'Отмена', exact: true }).click();
+  expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(1);
+  await clickDelete();
+  await confirm.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await confirm.waitFor({ state: 'hidden' });
+  await page.getByText('В списке 0 задач', { exact: true }).waitFor();
+  await section(page, 'Календарь');
+  await selectDay(page);
+  expect(await page.locator('#preview-agenda [data-task]').count()).toBe(0);
+  expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(0);
+}, 30_000);

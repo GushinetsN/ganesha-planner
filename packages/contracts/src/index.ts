@@ -45,19 +45,39 @@ export const apiErrorSchema = z.object({
 export type Task = z.infer<typeof taskSchema>;
 export type PlannerSnapshot = z.infer<typeof plannerSnapshotSchema>;
 
+const requestIdSchema = z.uuid({ error: 'Некорректный идентификатор запроса.' });
+export const recordIdSchema = z.uuid();
+export const versionTagSchema = z.string().regex(/^"[1-9][0-9]*"$/)
+  .transform(value => Number(value.slice(1, -1)))
+  .pipe(z.int().max(2147483647));
 
-export const createTaskSchema = z.object({
-  requestId: z.uuid({ error: 'Некорректный идентификатор запроса.' }),
+const taskFields = z.object({
   title: z.string({ error: 'Укажите название задачи.' }).trim()
     .min(1, 'Укажите название задачи.').max(120, 'В названии должно быть не более 120 символов.'),
-  description: z.string().trim().max(1200, 'В описании должно быть не более 1200 символов.').default(''),
-  date: localDateSchema.nullable().default(null),
-  time: localTimeSchema.nullable().default(null),
+  description: z.string().trim().max(1200, 'В описании должно быть не более 1200 символов.'),
+  date: localDateSchema.nullable(),
+  time: localTimeSchema.nullable(),
   tags: z.array(z.string().trim().min(1, 'Укажите непустую метку.'))
-    .refine(tags => tags.join(',').length <= 150, 'В метках должно быть не более 150 символов.')
-    .default([]),
-  projectId: z.uuid({ error: 'Некорректный проект.' }).nullable().default(null),
-  ownerId: z.uuid({ error: 'Некорректный ответственный.' }).nullable().default(null),
-}).refine(task => !task.time || task.date, {
-  path: ['time'], error: 'Укажите дату, если задано время.',
+    .refine(tags => tags.join(',').length <= 150, 'В метках должно быть не более 150 символов.'),
+  projectId: z.uuid({ error: 'Некорректный проект.' }).nullable(),
+  ownerId: z.uuid({ error: 'Некорректный ответственный.' }).nullable(),
 });
+
+const requiresDate = (task: { time: string | null; date: string | null }) => !task.time || task.date;
+const missingDateError = { path: ['time'], error: 'Укажите дату, если задано время.' };
+
+export const taskValuesSchema = taskFields.refine(requiresDate, missingDateError);
+export const patchTaskSchema = taskFields.partial().strict()
+  .refine(patch => Object.keys(patch).length > 0, 'Укажите поля задачи, которые нужно изменить.');
+
+export const createTaskSchema = taskFields.extend({
+  requestId: requestIdSchema,
+  description: taskFields.shape.description.default(''),
+  date: taskFields.shape.date.default(null),
+  time: taskFields.shape.time.default(null),
+  tags: taskFields.shape.tags.default([]),
+  projectId: taskFields.shape.projectId.default(null),
+  ownerId: taskFields.shape.ownerId.default(null),
+}).refine(requiresDate, missingDateError);
+
+export const taskConflictSchema = apiErrorSchema.extend({ current: taskSchema.nullable() });

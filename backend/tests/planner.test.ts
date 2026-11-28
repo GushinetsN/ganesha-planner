@@ -185,3 +185,45 @@ test('two concurrent POST requests with one UUID insert exactly one row', async 
   expect(await api.db.task.findMany({ where: { title: body.title }, select: { id: true } }))
     .toEqual([{ id: tasks[0].id }]);
 });
+
+function changeTask(id: string, version: number, patch?: Record<string, unknown>) {
+  return fetch(new URL('/api/tasks/' + id, api.url), {
+    method: patch ? 'PATCH' : 'DELETE',
+    headers: { 'If-Match': `"${version}"`, 'Content-Type': 'application/json' },
+    body: patch ? JSON.stringify(patch) : undefined,
+  });
+}
+
+test('PATCH applies only supplied fields and validates the resulting schedule', async () => {
+  const fields = { title: 'Изменить задачу', date: '2026-11-29', time: '15:05', tags: ['метка'] };
+  const task = taskSchema.parse(await (await postTask({ requestId: crypto.randomUUID(), ...fields })).json());
+
+  expect((await changeTask(task.id, task.version, { date: null })).status).toBe(422);
+  const response = await changeTask(task.id, task.version, { description: 'Новый текст' });
+  expect(response.status).toBe(200);
+  expect(taskSchema.parse(await response.json())).toEqual({
+    ...task, ...fields, description: 'Новый текст', version: 2,
+  });
+});
+
+test('one concurrent PATCH wins, stale PATCH and DELETE return the current task', async () => {
+  const task = taskSchema.parse(await (await postTask({
+    requestId: crypto.randomUUID(), title: 'Сравнение версий',
+  })).json());
+  const responses = await Promise.all([
+    changeTask(task.id, task.version, { title: 'Первая правка' }),
+    changeTask(task.id, task.version, { title: 'Вторая правка' }),
+  ]);
+  expect(responses.map(response => response.status).sort()).toEqual([200, 412]);
+  const current = taskSchema.parse(await responses.find(response => response.status === 200)!.json());
+  const conflict = await responses.find(response => response.status === 412)!.json();
+  expect(conflict.current).toEqual(current);
+  expect(current.version).toBe(2);
+  const staleDelete = await changeTask(task.id, task.version);
+  expect(staleDelete.status).toBe(412);
+  expect((await staleDelete.json()).current).toEqual(current);
+  expect(await api.db.task.count({ where: { id: task.id } })).toBe(1);
+
+  expect((await changeTask(task.id, current.version)).status).toBe(204);
+  expect(await api.db.task.count({ where: { id: task.id } })).toBe(0);
+});
