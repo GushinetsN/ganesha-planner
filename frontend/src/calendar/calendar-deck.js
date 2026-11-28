@@ -1,5 +1,6 @@
 (() => {
   const deck = document.querySelector('.calendar-deck');
+  const slots = [...deck.querySelectorAll('button')];
   const note = deck.closest('.calendar-message');
   const daily = note.querySelector('.deck-daily-card');
   const thumbnail = daily.querySelector('img');
@@ -12,50 +13,56 @@
   const title = document.querySelector('#deck-card-title');
   const story = document.querySelector('#deck-card-story');
   const artworkRoot = new URL('assets/metaphor-cards/', document.baseURI);
+  const data = window.plannerData;
 
   let cards;
   let deckRequest;
-  let loading = false;
+  let choosing;
+  let openedDate;
+  let failure;
 
   const artworkUrl = card => new URL(card.artwork, artworkRoot).href;
 
   function loadDeck() {
-    return deckRequest ??= fetch(new URL('cards.json?v=story-review', artworkRoot))
+    return deckRequest ??= fetch(new URL('cards.json', artworkRoot))
       .then(response => {
-        if (!response.ok) throw new Error('Deck is unavailable');
+        if (!response.ok) throw new Error('Не удалось загрузить колоду. Обновите страницу.');
         return response.json();
       })
-      .then(data => { cards = data; })
+      .then(catalog => { cards = new Map(catalog.map(card => [card.id, card])); })
       .finally(() => { deckRequest = undefined; });
   }
 
-  function showLoadError() {
-    status.textContent = 'Колода не загрузилась. Обновите страницу.';
-    status.hidden = false;
-  }
-
   function paintDay() {
-    const id = window.plannerData.state().snapshot?.dailyCardId;
-    const current = cards?.find(card => card.id === id);
-    deck.hidden = Boolean(current);
-    daily.hidden = !current;
-    if (current && daily.dataset.card !== current.id) {
-      thumbnail.src = artworkUrl(current);
-      daily.dataset.card = current.id;
-      daily.setAttribute('aria-label', `Открыть карту дня «${current.title}»`);
+    const snapshot = data.state().snapshot;
+    if (!snapshot) return;
+    const { today, dailyCardId } = snapshot;
+    if (dialog.open && today !== openedDate) dialog.close();
+    const card = cards?.get(dailyCardId);
+    deck.hidden = Boolean(dailyCardId);
+    daily.hidden = !card;
+    if (card) {
+      if (daily.dataset.card !== card.id) thumbnail.src = artworkUrl(card);
+      daily.dataset.card = card.id;
+      daily.setAttribute('aria-label', `Открыть карту дня «${card.title}»`);
     }
-    return current;
+    const busy = choosing === today;
+    for (const slot of slots) slot.disabled = busy;
+    status.textContent = failure?.date === today ? failure.message : busy ? 'Открываем карту…' : '';
+    status.hidden = !status.textContent;
   }
 
   async function refreshDay() {
+    paintDay();
+    const snapshot = data.state().snapshot;
+    if (!snapshot?.dailyCardId || cards) return;
     try {
-      if (!cards && window.plannerData.state().snapshot?.dailyCardId) await loadDeck();
-      const card = paintDay();
-      status.textContent = card ? '' : 'Выбор карты дня пока недоступен.';
-      status.hidden = Boolean(card);
+      await loadDeck();
+      if (failure?.date === snapshot.today) failure = undefined;
     } catch {
-      showLoadError();
+      failure = { date: snapshot.today, message: 'Не удалось загрузить колоду. Обновите страницу.' };
     }
+    paintDay();
   }
 
   function setDescription(open) {
@@ -66,7 +73,15 @@
     else viewer.removeAttribute('aria-describedby');
   }
 
-  async function showCard(card) {
+  async function showCard(selection, drawn = false) {
+    if (!cards) await loadDeck();
+    const snapshot = data.state().snapshot;
+    if (!data.isCurrentDate(selection.date) || selection.cardId !== snapshot.dailyCardId ||
+        note.closest('[hidden], [inert]') || dialog.open) return;
+
+    const card = cards.get(selection.cardId);
+    if (!card) throw new Error('Карты нет в каталоге.');
+    paintDay();
     const image = new Image();
     image.alt = '';
     image.src = artworkUrl(card);
@@ -75,9 +90,9 @@
     story.textContent = card.myth;
     setDescription(false);
     viewer.dataset.revealed = 'false';
-    viewer.dataset.flip = 'false';
+    viewer.dataset.flip = String(drawn);
     viewStatus.textContent = 'Открываю карту…';
-    // Keep focus restoration consistent on touch devices and in browsers that do not focus clicked buttons.
+    openedDate = selection.date;
     daily.focus({ preventScroll: true });
     dialog.showModal();
 
@@ -94,23 +109,36 @@
     viewer.dataset.revealed = 'true';
   }
 
+  for (const [position, slot] of slots.entries()) {
+    slot.addEventListener('click', async () => {
+      const snapshot = data.state().snapshot;
+      if (!snapshot || snapshot.dailyCardId || choosing === snapshot.today) return;
+      const date = snapshot.today;
+      choosing = date;
+      failure = undefined;
+      paintDay();
+      try {
+        const selection = await data.chooseDailyCard(position);
+        if (selection) await showCard(selection, true);
+      } catch (problem) {
+        if (date === data.state().snapshot?.today) failure = { date, message: problem.message };
+      } finally {
+        if (choosing === date) choosing = undefined;
+        paintDay();
+      }
+    });
+  }
+
   daily.addEventListener('click', async () => {
-    if (loading || dialog.open) return;
-    loading = true;
+    const { today, dailyCardId } = data.state().snapshot;
     try {
-      if (!cards) await loadDeck();
-      const card = paintDay();
-      if (card) await showCard(card);
-    } catch {
-      showLoadError();
-    } finally {
-      loading = false;
+      await showCard({ date: today, cardId: dailyCardId });
+    } catch (problem) {
+      failure = { date: today, message: problem.message };
+      paintDay();
     }
   });
 
-  viewer.addEventListener('click', () => {
-    setDescription(description.hidden);
-  });
-
-  window.plannerData.subscribe(refreshDay);
+  viewer.addEventListener('click', () => { setDescription(description.hidden); });
+  data.subscribe(refreshDay);
 })();

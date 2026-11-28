@@ -4,7 +4,9 @@
   let state = { snapshot: null, entries: empty, loading: true, error: '' };
   let latest = 0;
   let activeRead = null;
-  let appliedRead = null;
+  let appliedRead = 0;
+  let dayTimer;
+  let dayEndsAt = Infinity;
 
   function publish(next) {
     state = next;
@@ -58,22 +60,60 @@
     }
   }
 
-  async function refresh() {
-    const started = ++latest;
-    activeRead = started;
+  function scheduleRead(delay) {
+    clearTimeout(dayTimer);
+    dayTimer = setTimeout(refresh, Math.max(250, delay));
+  }
+
+  function refresh() {
+    activeRead = readSnapshot(++latest, performance.now());
+    return activeRead;
+  }
+
+  async function readSnapshot(started, startedAt) {
     if (!state.snapshot || state.error) publish({ ...state, loading: true, error: '' });
     try {
       const snapshot = await request('/api/planner', { cache: 'no-store' });
       if (started !== latest) return;
+      dayEndsAt = startedAt + snapshot.nextDayInMs;
+      const remaining = dayEndsAt - performance.now();
+      scheduleRead(remaining);
+      if (remaining <= 0) return;
       appliedRead = started;
-      const entries = JSON.stringify(snapshot) === JSON.stringify(state.snapshot)
+      const entries = JSON.stringify({ ...snapshot, nextDayInMs: 0 }) ===
+        JSON.stringify({ ...state.snapshot, nextDayInMs: 0 })
         ? state.entries : present(snapshot);
       publish({ snapshot, entries, loading: false, error: '' });
     } catch (error) {
       if (started === latest) publish({ ...state, loading: false, error: error.message });
     } finally {
-      if (activeRead === started) activeRead = null;
+      if (latest === started) activeRead = null;
     }
+  }
+
+  function isCurrentDate(date) {
+    return state.snapshot?.today === date && performance.now() < dayEndsAt;
+  }
+
+  async function chooseDailyCard(position) {
+    const selection = await request('/api/daily-card', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ position }),
+    });
+    if (!isCurrentDate(selection.date)) await refresh();
+    if (!isCurrentDate(selection.date)) return null;
+    if (state.snapshot.dailyCardId !== selection.cardId) {
+      applyWrite({ ...state.snapshot, dailyCardId: selection.cardId });
+    }
+    return selection;
+  }
+
+  function applyWrite(snapshot) {
+    const refreshAfterWrite = activeRead !== null;
+    ++latest;
+    publish({ snapshot, entries: present(snapshot), loading: false, error: '' });
+    if (refreshAfterWrite) void refresh();
   }
 
   function storedRecord(collection, id) {
@@ -83,16 +123,24 @@
   function applyRecord(collection, id, entry, existing = false) {
     const previous = storedRecord(collection, id);
     if (entry && (existing && !previous || previous?.version > entry.version)) return previous;
-    // Reject a read that started before the write, then fetch any concurrent remote changes.
-    const refreshAfterWrite = activeRead !== null;
-    ++latest;
+
     const records = state.snapshot[collection].filter(record => record.id !== id);
     if (entry) records.push(entry);
     records.sort((a, b) => a.id.localeCompare(b.id));
-    const snapshot = { ...state.snapshot, [collection]: records };
-    publish({ snapshot, entries: present(snapshot), loading: false, error: '' });
-    if (refreshAfterWrite) void refresh();
+    applyWrite({ ...state.snapshot, [collection]: records });
     return entry;
+  }
+
+  async function confirmCreated(collection, id) {
+    const requiredRead = latest + 1;
+    await refresh();
+    while (appliedRead < requiredRead && activeRead) await activeRead;
+    if (appliedRead < requiredRead) {
+      const problem = new Error('Запись сохранена. Обновите список, чтобы её увидеть.');
+      problem.confirmedId = id;
+      throw problem;
+    }
+    return storedRecord(collection, id);
   }
 
   async function writeRecord(collection, payload, original) {
@@ -109,8 +157,7 @@
         body: payload ? JSON.stringify(payload) : undefined,
       });
       if (!original && entry && appliedRead !== readBeforeWrite && !storedRecord(collection, entry.id)) {
-        await refresh();
-        return storedRecord(collection, entry.id);
+        return await confirmCreated(collection, entry.id);
       }
       const current = applyRecord(collection, entry?.id ?? id, entry, Boolean(original));
       if (!payload && collection !== 'tasks') void refresh();
@@ -131,5 +178,8 @@
     subscribe: listener => changes.addEventListener('change', listener),
     refresh,
     writeRecord,
+    confirmCreated,
+    chooseDailyCard,
+    isCurrentDate,
   };
 })();

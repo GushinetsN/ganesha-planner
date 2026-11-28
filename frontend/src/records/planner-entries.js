@@ -21,10 +21,12 @@
     let continueAfterDiscard;
     let statusTimer;
     let removing = false;
+    let activeConflict;
 
-    const formState = form => new URLSearchParams(new FormData(form)).toString();
-    const hasChanges = () => draft?.form.isConnected &&
-      (draft.retryPayload || formState(draft.form) !== draft.initial);
+    const data = window.plannerData;
+    const formValues = form => valuesFor(form.dataset.collection, form);
+    const hasChanges = () => draft?.form.isConnected && !draft.confirmedId &&
+      (draft.retryPayload || Object.keys(changesSince(formValues(draft.form), draft.initial)).length > 0);
 
     function warnBeforeUnload(event) {
       if (!hasChanges() && !draft?.pending) return;
@@ -32,12 +34,13 @@
       event.returnValue = true;
     }
 
+    function updateWarning() {
+      if (hasChanges()) window.addEventListener('beforeunload', warnBeforeUnload);
+      else window.removeEventListener('beforeunload', warnBeforeUnload);
+    }
+
     function trackDraft(form, dismiss) {
-      draft = { form, dismiss, initial: formState(form), pending: false };
-      const updateWarning = () => {
-        if (hasChanges()) window.addEventListener('beforeunload', warnBeforeUnload);
-        else window.removeEventListener('beforeunload', warnBeforeUnload);
-      };
+      draft = { form, dismiss, initial: formValues(form), pending: false };
       form.addEventListener('input', updateWarning);
       form.addEventListener('change', updateWarning);
     }
@@ -117,11 +120,16 @@
       hint.hidden = !messages.length;
     }
 
-    function refreshDraftChoices() {
-      if (draft?.form.dataset.collection !== 'tasks' || draft.pending || draft.retryPayload) return;
-      refreshChoices(draft.form);
+    function refreshDraftContext() {
+      if (draft?.form.dataset.collection === 'tasks' && !draft.pending && !draft.retryPayload && !draft.confirmedId) {
+        refreshChoices(draft.form);
+      }
+      if (activeConflict && dialog.open) {
+        const { details, entry, collection } = activeConflict;
+        showCurrent(details, entry, collection);
+      }
     }
-    window.plannerData.subscribe(refreshDraftChoices);
+    data.subscribe(refreshDraftContext);
 
     function valuesFor(collection, form) {
       const values = Object.fromEntries(new FormData(form));
@@ -140,19 +148,58 @@
       };
     }
 
+    function changesSince(values, base) {
+      return Object.fromEntries(Object.entries(values).filter(([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(base[key])));
+    }
+
+    function recordValues(collection, entry) {
+      const { title, description, date, time, projectId, ownerId, tags, name, role, avatar } = entry;
+      if (collection === 'tasks') return { title, description, date, time, projectId, ownerId, tags };
+      if (collection === 'people') return { name, description, role, avatar };
+      return { title, description };
+    }
+
+    function fillValues(collection, form, values) {
+      const fields = {
+        title: values.name ?? values.title, description: values.description,
+      };
+      if (collection === 'tasks') Object.assign(fields, {
+        date: values.date, time: values.time, project: values.projectId, owner: values.ownerId,
+        tags: values.tags.join(', '),
+      });
+      if (collection === 'people') Object.assign(fields, { role: values.role, avatar: values.avatar });
+      for (const [key, value] of Object.entries(fields)) {
+        const control = form.elements.namedItem(key);
+        if (control instanceof HTMLSelectElement && value &&
+            ![...control.options].some(option => option.value === value)) {
+          control.append(new Option(value, value));
+        }
+        control.value = value ?? '';
+      }
+      if (collection === 'tasks') refreshChoices(form);
+    }
+
     function showCurrent(details, entry, collection) {
       const current = details.querySelector('dl');
       current.replaceChildren();
       details.hidden = !entry;
-      if (!entry) return;
+      if (!entry) return false;
+      let unresolved = false;
+      function referenceLabel(entries, id) {
+        if (!id) return null;
+        const name = entries.find(record => record.id === id)?.name;
+        if (!name) unresolved = true;
+        return name ?? id;
+      }
       const fields = [[collection === 'people' ? 'Имя' : 'Название', entry.name ?? entry.title],
         ['Описание', entry.description]];
       if (collection === 'tasks') {
         const { projects, people } = window.plannerData.entries();
         fields.push(
           ['Дата', entry.date], ['Время', entry.time],
-          ['Проект', projects.find(project => project.id === entry.projectId)?.name],
-          ['Ответственный', people.find(person => person.id === entry.ownerId)?.name],
+          ['Проект', referenceLabel(projects, entry.projectId)],
+          ['Ответственный', referenceLabel(people, entry.ownerId)],
           ['Метки', entry.tags.join(', ')],
         );
       }
@@ -164,6 +211,12 @@
         content.textContent = value || '—';
         current.append(label, content);
       }
+      return unresolved;
+    }
+
+    function showConflict(details, entry, collection) {
+      activeConflict = entry ? { details, entry, collection } : undefined;
+      if (showCurrent(details, entry, collection)) void data.refresh();
     }
 
     function mountAvatar(form) {
@@ -196,6 +249,7 @@
       });
       name.addEventListener('input', paint);
       paint();
+      return paint;
     }
 
     function makeForm(collection, editing) {
@@ -211,20 +265,11 @@
       if (collection === 'tasks') {
         refreshChoices(form);
         for (const select of form.querySelectorAll('[name="project"], [name="owner"]')) {
-          select.addEventListener('change', refreshDraftChoices);
+          select.addEventListener('change', refreshDraftContext);
         }
       }
-      if (editing) {
-        const values = { title: person ? editing.name : editing.title, description: editing.description };
-        if (collection === 'tasks') Object.assign(values, {
-          date: editing.date, time: editing.time, project: editing.projectId, owner: editing.ownerId,
-          tags: editing.tags.join(', '),
-        });
-        if (person) Object.assign(values, { role: editing.role, avatar: editing.avatar });
-        for (const [key, value] of Object.entries(values)) form.elements.namedItem(key).value = value ?? '';
-      }
-      if (person) mountAvatar(form);
-      const original = valuesFor(collection, form);
+      if (editing) fillValues(collection, form, recordValues(collection, editing));
+      const paintAvatar = person ? mountAvatar(form) : undefined;
       const error = form.querySelector('.entry-error');
       const submit = form.querySelector('[type="submit"]');
       const cancel = form.querySelector('[data-entry-cancel]');
@@ -241,8 +286,13 @@
 
       accept.hidden = false;
       accept.addEventListener('click', () => {
+        const localChanges = changesSince(formValues(form), draft.initial);
         expected = conflict;
-        conflict = undefined;
+        draft.initial = recordValues(collection, conflict);
+        fillValues(collection, form, { ...draft.initial, ...localChanges });
+        paintAvatar?.();
+        conflict = activeConflict = undefined;
+        updateWarning();
         error.hidden = details.hidden = true;
         submit.disabled = false;
         submit.focus();
@@ -259,11 +309,10 @@
         event.preventDefault();
         if (draft?.form !== form || draft.pending || conflict || unavailable) return;
         let payload = draft.retryPayload;
-        if (!payload) {
-          const values = valuesFor(collection, form);
+        if (!draft.confirmedId && !payload) {
+          const values = formValues(form);
           payload = editing
-            ? Object.fromEntries(Object.entries(values).filter(([key, value]) =>
-              JSON.stringify(value) !== JSON.stringify(original[key])))
+            ? changesSince(values, draft.initial)
             : { ...values, requestId: requestId ??= crypto.randomUUID() };
           if (!Object.keys(payload).length) {
             error.textContent = 'Измените хотя бы одно поле.';
@@ -275,10 +324,11 @@
         lockFields(true);
         submit.disabled = cancel.disabled = true;
         error.hidden = true;
-        submit.textContent = 'Сохраняем…';
+        submit.textContent = draft.confirmedId ? 'Обновляем список…' : 'Сохраняем…';
         let entry;
         try {
-          entry = await window.plannerData.writeRecord(collection, payload, expected);
+          entry = draft.confirmedId ? await data.confirmCreated(collection, draft.confirmedId)
+            : await data.writeRecord(collection, payload, expected);
         } catch (problem) {
           if (problem.deletedId) {
             finishDraft();
@@ -286,17 +336,21 @@
             return;
           }
           draft.pending = false;
-          draft.retryPayload = problem.rejected ? undefined : payload;
-          lockFields(Boolean(draft.retryPayload));
-          refreshDraftChoices();
+          draft.confirmedId = problem.confirmedId;
+          draft.retryPayload = problem.rejected || draft.confirmedId ? undefined : payload;
+          lockFields(Boolean(draft.retryPayload || draft.confirmedId));
+          refreshDraftContext();
+          if (draft.confirmedId) cancel.textContent = 'Закрыть';
           cancel.disabled = false;
           if ('current' in problem) {
             conflict = problem.current;
             unavailable = !conflict;
-            showCurrent(details, conflict, collection);
+            showConflict(details, conflict, collection);
           }
+          updateWarning();
           submit.disabled = Boolean(conflict) || unavailable;
-          submit.textContent = draft.retryPayload ? 'Повторить сохранение' : saveLabel;
+          submit.textContent = draft.confirmedId ? 'Обновить список'
+            : draft.retryPayload ? 'Повторить сохранение' : saveLabel;
           error.textContent = draft.retryPayload
             ? problem.message + ' Повторите сохранение с теми же данными.' : problem.message;
           error.hidden = false;
@@ -305,13 +359,14 @@
         }
         finishDraft();
         if (!editing && entry) onSave(collection, entry);
-        notify(caption.saved);
+        notify(!editing && !entry ? 'Сохранённая запись уже удалена.' : caption.saved);
       });
       cancel.addEventListener('click', () => leaveDraft());
       return form;
     }
 
     function showDialog(title, form, focus) {
+      activeConflict = undefined;
       heading.textContent = title;
       dialog.querySelector('form')?.remove();
       dialog.append(form);
@@ -355,7 +410,7 @@
             error.hidden = false;
             if ('current' in problem) {
               expected = problem.current;
-              showCurrent(details, expected, collection);
+              showConflict(details, expected, collection);
               if (expected) submit.textContent = 'Удалить актуальную версию';
             }
           } finally {
@@ -410,6 +465,9 @@
       else dialog.close();
     }
 
+    dialog.addEventListener('close', () => {
+      if (!dialog.open) activeConflict = undefined;
+    });
     dialog.addEventListener('cancel', closeDialog);
     dialog.querySelector('[data-entry-close]').addEventListener('click', closeDialog);
     return { leaveDraft, mountInline, openEdit, openRemoval, isOpen: () => dialog.open || discard.open };

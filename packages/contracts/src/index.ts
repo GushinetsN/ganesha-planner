@@ -27,6 +27,7 @@ export const taskSchema = z.object({
 export const plannerSnapshotSchema = z.object({
   timeZone: z.string(),
   today: localDateSchema,
+  nextDayInMs: z.int().min(1).max(86400000),
   tasks: z.array(taskSchema),
   projects: z.array(z.object({ ...record, title: z.string() })),
   people: z.array(z.object({
@@ -104,3 +105,9 @@ export const patchProjectSchema = projectFields.partial().strict()
   .refine(patch => Object.keys(patch).length > 0, 'Укажите поля проекта, которые нужно изменить.');
 export const patchPersonSchema = personFields.partial().strict()
   .refine(patch => Object.keys(patch).length > 0, 'Укажите поля человека, которые нужно изменить.');
+
+export const chooseCardSchema = z.object({
+  position: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+}).strict();
+
+export const dailyCardSchema = z.object({ date: localDateSchema, cardId: cardIdSchema });

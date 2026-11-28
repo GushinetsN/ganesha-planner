@@ -5,7 +5,8 @@ import { createDatabase } from '../src/db/client';
 import { testDatabase } from './database';
 
 const database = testDatabase();
-const now = () => new Date('2026-11-27T18:00:00Z');
+let serverTime = new Date('2026-11-27T18:00:00Z');
+const now = () => serverTime;
 const start = () => {
   const db = createDatabase(database.connectionString);
   const app = createApp(db, now);
@@ -37,7 +38,7 @@ test('GET returns a valid empty snapshot on the local day of the initialized pla
   expect(response.headers.get('Cache-Control')).toBe('no-store');
   expect(plannerSnapshotSchema.parse(await response.json())).toEqual({
     tasks: [], projects: [], people: [],
-    timeZone: 'Asia/Novosibirsk', today: '2026-11-28', dailyCardId: null,
+    timeZone: 'Asia/Novosibirsk', today: '2026-11-28', dailyCardId: null, nextDayInMs: 82800000,
   });
 });
 
@@ -382,3 +383,42 @@ test('replay after deleting a project or person does not recreate the directory 
     expect(snapshot[kind].some(entry => entry.id === record.id)).toBe(false);
   }
 });
+
+function drawCard(position: number) {
+  return fetch(new URL('/api/daily-card', api.url), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ position }),
+  });
+}
+
+test('concurrent picks agree, and the same slot can draw on a new local date', async () => {
+  serverTime = new Date('2026-11-29T16:59:58Z');
+  try {
+    expect((await drawCard(3)).status).toBe(422);
+    const responses = await Promise.all([drawCard(0), drawCard(2)]);
+    expect(responses.map(response => response.status)).toEqual([200, 200]);
+    const [first, second] = await Promise.all(responses.map(response => response.json()));
+    expect(first).toEqual(second);
+    expect(first).toMatchObject({ date: '2026-11-29', cardId: expect.stringMatching(/^card-\d{3}$/) });
+    const before = await (await fetch(api.url)).json();
+    expect(before).toMatchObject({ today: '2026-11-29', dailyCardId: first.cardId, nextDayInMs: 2000 });
+
+    serverTime = new Date('2026-11-29T17:00:02Z');
+    const after = await (await fetch(api.url)).json();
+    expect(after).toMatchObject({ today: '2026-11-30', dailyCardId: null });
+    const next = await drawCard(0);
+    expect(next.status).toBe(200);
+    const following = await next.json();
+    expect(following.date).toBe('2026-11-30');
+    const rows = await api.db.dailyCard.findMany({
+      where: { date: { in: [new Date(first.date), new Date(following.date)] } },
+      orderBy: { date: 'asc' }, select: { date: true, cardId: true },
+    });
+    expect(rows).toEqual([
+      { date: new Date(first.date), cardId: first.cardId },
+      { date: new Date(following.date), cardId: following.cardId },
+    ]);
+  } finally {
+    serverTime = new Date('2026-11-27T18:00:00Z');
+  }
+}, 30_000);

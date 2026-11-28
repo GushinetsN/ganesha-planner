@@ -1,6 +1,8 @@
 import { plannerSnapshotSchema } from '@ganesha-planner/contracts';
 import type { PrismaClient, Task as DatabaseTask } from '../../db/generated/client';
 
+import { plannerClock } from './clock';
+
 export const plannerId = 'f92ff2d1-44e0-4e94-91f0-bf202744efe4';
 
 export function toTask(task: DatabaseTask) {
@@ -18,9 +20,7 @@ export function readPlanner(db: PrismaClient, now = new Date()) {
       where: { id: plannerId },
       select: { timeZone: true },
     });
-    const today = new Intl.DateTimeFormat('sv-SE', {
-      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    }).format(now);
+    const { today, nextDayInMs } = plannerClock(now, timeZone);
 
     const where = { plannerId };
     const orderBy = { id: 'asc' } as const;
@@ -39,7 +39,7 @@ export function readPlanner(db: PrismaClient, now = new Date()) {
     });
 
     return plannerSnapshotSchema.parse({
-      timeZone, today, tasks: tasks.map(toTask), projects, people,
+      timeZone, today, nextDayInMs, tasks: tasks.map(toTask), projects, people,
       dailyCardId: card?.cardId ?? null,
     });
   }, { isolationLevel: 'RepeatableRead' });

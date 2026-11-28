@@ -7,7 +7,8 @@ import { testDatabase } from '../../backend/tests/database';
 const database = testDatabase();
 const today = '2026-11-28';
 const date = '2026-11-29';
-const now = () => new Date('2026-11-27T18:00:00Z');
+let serverTime = new Date('2026-11-27T18:00:00Z');
+const now = () => serverTime;
 const contexts: BrowserContext[] = [];
 let browser: Browser;
 let databaseClient: ReturnType<typeof createDatabase>;
@@ -26,6 +27,8 @@ beforeAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+  serverTime = new Date('2026-11-27T18:00:00Z');
+  await databaseClient.dailyCard.deleteMany();
   await databaseClient.task.deleteMany();
   await databaseClient.project.deleteMany();
   await databaseClient.person.deleteMany();
@@ -652,6 +655,10 @@ test('names, team and avatars refresh across profiles and a directory conflict p
   expect(await stale.getByLabel('Роль').inputValue()).toBe('Мой черновик');
   await stale.getByText('Актуальная запись', { exact: true }).click();
   await stale.getByText('Новое имя', { exact: true }).waitFor();
+  await stale.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+  expect(await stale.getByLabel('Имя').inputValue()).toBe('Новое имя');
+  expect(await stale.getByLabel('Роль').inputValue()).toBe('Мой черновик');
+  await stale.locator('.people-avatar-trigger img[src$="ganesha-soft.png"]').waitFor();
   await stale.getByRole('button', { name: 'Отмена', exact: true }).click();
   await second.getByRole('button', { name: 'Выйти без сохранения' }).click();
   await stale.waitFor({ state: 'hidden' });
@@ -755,4 +762,336 @@ test('a live task form refreshes reference options without dropping a deleted ch
   await task.waitFor({ state: 'hidden' });
   expect(await databaseClient.task.findFirst({ where: { title: 'Черновик со связями' }, include: { project: true, owner: true } }))
     .toMatchObject({ description: 'Мой текст', project: { title: 'Другой проект' }, owner: { name: 'Другой человек' } });
+}, 30_000);
+
+const beforeMidnight = new Date('2026-11-28T16:59:58Z');
+const afterMidnight = new Date('2026-11-28T17:00:02Z');
+
+function pickCard(page: Page, side: 'левую' | 'среднюю' | 'правую') {
+  return page.getByRole('button', { name: 'Выбрать ' + side + ' карту', exact: true });
+}
+
+async function chooseCard(page: Page, side: 'левую' | 'среднюю' | 'правую') {
+  const [result] = await Promise.all([page.waitForResponse('**/api/daily-card'), pickCard(page, side).click()]);
+  expect(result.status()).toBe(200);
+  return await result.json() as { date: string; cardId: string };
+}
+
+test('different picks in two profiles open one saved illustration and story', async () => {
+  const phone = await newPage(true);
+  const desktop = await newPage();
+  await Promise.all([openPlanner(phone), openPlanner(desktop)]);
+  const [a, b] = await Promise.all([chooseCard(phone, 'левую'), chooseCard(desktop, 'правую')]);
+  expect(a).toEqual(b);
+  expect(a.date).toBe(today);
+
+  async function shownCard(page: Page) {
+    const picture = page.locator('#deck-viewer[data-revealed="true"] img');
+    await picture.waitFor();
+    const artwork = await picture.getAttribute('src');
+    await page.locator('#deck-viewer').click();
+    const story = page.locator('#deck-card-story');
+    await story.waitFor();
+    return { artwork, story: await story.innerText() };
+  }
+  const [phoneCard, desktopCard] = await Promise.all([shownCard(phone), shownCard(desktop)]);
+  expect(phoneCard).toEqual(desktopCard);
+  expect(phoneCard.artwork).toContain('/assets/metaphor-cards/');
+  expect(phoneCard.story.length).toBeGreaterThan(0);
+  expect(await databaseClient.dailyCard.findMany({ select: { cardId: true } })).toEqual([{ cardId: a.cardId }]);
+  await desktop.reload();
+  await desktop.locator(`.deck-daily-card[data-card="${a.cardId}"]`).waitFor();
+}, 30_000);
+
+async function installBeforeMidnight(page: Page) {
+  await page.clock.install({ time: new Date(beforeMidnight.getTime() - 60_000) });
+  await page.clock.pauseAt(beforeMidnight);
+}
+
+test('open and sleeping profiles switch dates in Novosibirsk and can pick while viewing yesterday', async () => {
+  serverTime = beforeMidnight;
+  const active = await newPage();
+  const sleeping = await newPage(true);
+  await Promise.all([installBeforeMidnight(active), installBeforeMidnight(sleeping)]);
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  await databaseClient.task.createMany({ data: [
+    { plannerId, title: 'Дело 28 ноября', date: new Date(today) },
+    { plannerId, title: 'Дело 29 ноября', date: new Date(date) },
+  ] });
+  await Promise.all([openPlanner(active), openPlanner(sleeping)]);
+  await sleeping.locator(`.calendar-day[data-day="${today}"][aria-current="date"]`).waitFor();
+  const oldCard = await chooseCard(active, 'среднюю');
+  expect(oldCard.date).toBe(today);
+  await active.getByRole('button', { name: 'Закрыть карту' }).click();
+  for (const page of [active, sleeping]) {
+    await section(page, 'Задачи');
+    await page.getByText('Фильтры', { exact: true }).click();
+    await page.getByRole('combobox', { name: 'Просмотр задач' }).selectOption('today');
+    await page.locator('.tasks-list').getByText('Дело 28 ноября').waitFor();
+  }
+
+  serverTime = afterMidnight;
+  await active.clock.runFor(4000);
+  await active.locator('.tasks-list').getByText('Дело 29 ноября').waitFor();
+  expect(await active.locator('.tasks-list').getByText('Дело 28 ноября').count()).toBe(0);
+  await returnToTab(sleeping);
+  await sleeping.locator('.tasks-list').getByText('Дело 29 ноября').waitFor();
+  expect(await sleeping.locator('.tasks-list').getByText('Дело 28 ноября').count()).toBe(0);
+  await section(sleeping, 'Календарь');
+  await sleeping.locator(`.calendar-day[data-day="${date}"][aria-current="date"]`).waitFor();
+  await section(active, 'Календарь');
+  await active.locator(`.calendar-day[data-day="${date}"][aria-current="date"]`).waitFor();
+  await active.locator(`.calendar-day[data-day="${today}"]`).press('Enter');
+
+  const newCard = await chooseCard(active, 'правую');
+  expect(newCard.date).toBe(date);
+  expect(await databaseClient.dailyCard.findMany({ orderBy: { date: 'asc' }, select: { date: true, cardId: true } }))
+    .toEqual([{ date: new Date(today), cardId: oldCard.cardId }, { date: new Date(date), cardId: newCard.cardId }]);
+  const fresh = await newPage();
+  await openPlanner(fresh);
+  await fresh.locator(`.deck-daily-card[data-card="${newCard.cardId}"]`).waitFor();
+}, 30_000);
+
+test('a delayed selection for yesterday cannot be shown after midnight', async () => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  await openPlanner(page);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/daily-card', async route => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    expect((await response.json()).date).toBe(today);
+    held.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+
+  try {
+    await pickCard(page, 'левую').click();
+    await held.promise;
+    serverTime = afterMidnight;
+    await page.clock.runFor(4000);
+    await page.locator(`.calendar-day[data-day="${date}"][aria-current="date"]`).waitFor();
+    const delivered = page.waitForResponse('**/api/daily-card');
+    release.resolve();
+    expect((await delivered).status()).toBe(200);
+    const next = await chooseCard(page, 'правую');
+    expect(next.date).toBe(date);
+    await page.locator(`.deck-daily-card[data-card="${next.cardId}"]`).waitFor({ state: 'attached' });
+    expect(await databaseClient.dailyCard.count()).toBe(2);
+  } finally {
+    release.resolve();
+  }
+}, 30_000);
+
+test('adopting a current project version rebases visible fields and lets the user restore its old name', async () => {
+  const { project } = await seedLinks('Старое название', 'Участник');
+  const first = await newPage();
+  const second = await newPage(true);
+  await Promise.all([openPlanner(first), openPlanner(second)]);
+  await Promise.all([section(first, 'Проекты'), section(second, 'Проекты')]);
+  const draft = await openDirectoryEditor(second, 'Редактировать проект');
+  await draft.getByLabel('Описание').fill('Моё описание');
+  const change = await openDirectoryEditor(first, 'Редактировать проект');
+  await change.getByLabel('Название').fill('Название из первого профиля');
+  await change.getByRole('button', { name: 'Сохранить' }).click();
+  await change.waitFor({ state: 'hidden' });
+
+  await draft.getByRole('button', { name: 'Сохранить' }).click();
+  await draft.getByText('Актуальная запись', { exact: true }).click();
+  await draft.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+  expect(await draft.getByLabel('Название').inputValue()).toBe('Название из первого профиля');
+  expect(await draft.getByLabel('Описание').inputValue()).toBe('Моё описание');
+  await draft.getByLabel('Название').fill('Старое название');
+  await draft.getByRole('button', { name: 'Сохранить' }).click();
+  await draft.waitFor({ state: 'hidden' });
+  expect(await databaseClient.project.findUniqueOrThrow({ where: { id: project.id } }))
+    .toMatchObject({ title: 'Старое название', description: 'Моё описание', version: 3 });
+}, 30_000);
+
+test('a task conflict shows unknown reference IDs then resolves names and keeps local tags on rebase', async () => {
+  const task = await seedTask('Задача со свежими связями');
+  const first = await newPage();
+  const second = await newPage(true);
+  await Promise.all([openPlanner(first), openPlanner(second)]);
+  await section(first, 'Задачи');
+  const form = await editTask(first);
+  await form.getByLabel('Метки через запятую').fill('мой тег, важное');
+  const release = Promise.withResolvers<void>();
+  await first.route('**/api/planner', async route => {
+    await release.promise;
+    await route.continue();
+  });
+
+  try {
+    await createDirectoryEntry(second, 'project', 'Свежий проект');
+    await createDirectoryEntry(second, 'person', 'Свежий ответственный');
+    const project = await databaseClient.project.findFirstOrThrow({ where: { title: 'Свежий проект' } });
+    const owner = await databaseClient.person.findFirstOrThrow({ where: { name: 'Свежий ответственный' } });
+    const patch = await second.request.patch(new URL('/api/tasks/' + task.id, server.url).href, {
+      headers: { 'If-Match': '"1"' },
+      data: { projectId: project.id, ownerId: owner.id, description: 'Свежий текст' },
+    });
+    expect(patch.status()).toBe(200);
+
+    await form.getByRole('button', { name: 'Сохранить' }).click();
+    await form.getByText('Актуальная запись', { exact: true }).click();
+    const values = form.locator('.entry-current dd');
+    expect(await values.allTextContents()).toContain(project.id);
+    expect(await values.allTextContents()).toContain(owner.id);
+    release.resolve();
+    await form.locator('.entry-current').getByText('Свежий проект', { exact: true }).waitFor();
+    await form.locator('.entry-current').getByText('Свежий ответственный', { exact: true }).waitFor();
+    expect(await form.getByLabel('Метки через запятую').inputValue()).toBe('мой тег, важное');
+
+    await form.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+    expect(await form.getByLabel('Описание').inputValue()).toBe('Свежий текст');
+    expect(await form.getByLabel('Проект', { exact: true }).inputValue()).toBe(project.id);
+    expect(await form.getByLabel('Ответственный', { exact: true }).inputValue()).toBe(owner.id);
+    await form.getByLabel('Метки через запятую').fill('');
+    await form.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await form.waitFor({ state: 'hidden' });
+    expect(await first.getByRole('dialog', { name: 'Несохранённые изменения' }).isVisible()).toBe(false);
+  } finally {
+    release.resolve();
+  }
+}, 30_000);
+
+for (const failedRead of [false, true]) {
+  test(failedRead ? 'confirmed creation can retry a failed snapshot and still select the record'
+    : 'confirmed creation waits for the superseding snapshot before selecting the record', async () => {
+    const page = await newPage();
+    await openPlanner(page);
+    let posts = 0;
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/tasks') posts++;
+    });
+    const title = 'Только что создана';
+    const form = await openTaskForm(page, title);
+    const posting = Promise.withResolvers<void>();
+    const forwardPost = Promise.withResolvers<void>();
+    await page.route('**/api/tasks', async route => {
+      posting.resolve();
+      await forwardPost.promise;
+      await route.continue();
+    }, { times: 1 });
+
+    const checkStarted = Promise.withResolvers<void>();
+    const laterStarted = Promise.withResolvers<void>();
+    const releaseCheck = Promise.withResolvers<void>();
+    const releaseLater = Promise.withResolvers<void>();
+    let stage = 'check';
+    try {
+      await form.getByRole('button', { name: 'Создать' }).click();
+      await posting.promise;
+      await seedTask('Отдельная задача из снимка');
+      await returnToTab(page);
+      await page.locator('.tasks-list').getByText('Отдельная задача из снимка').waitFor();
+      await page.route('**/api/planner', async route => {
+        if (stage === 'check') {
+          checkStarted.resolve();
+          if (failedRead) {
+            await route.abort();
+            return;
+          }
+          await releaseCheck.promise;
+        } else {
+          laterStarted.resolve();
+          await releaseLater.promise;
+        }
+        await route.continue();
+      });
+
+      forwardPost.resolve();
+      await checkStarted.promise;
+      stage = 'later';
+      if (failedRead) {
+        await page.getByText('Не удалось связаться с сервером ежедневника.', { exact: true }).waitFor();
+        const retry = form.getByRole('button', { name: 'Обновить список', exact: true });
+        expect(await retry.isVisible()).toBe(true);
+        releaseLater.resolve();
+        await retry.click();
+      } else {
+        await returnToTab(page);
+        await laterStarted.promise;
+        const checked = page.waitForResponse('**/api/planner');
+        releaseCheck.resolve();
+        await (await checked).finished();
+        await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+        releaseLater.resolve();
+      }
+      await form.waitFor({ state: 'hidden' });
+      const list = page.locator('.tasks-list');
+      await list.getByText(title, { exact: true }).waitFor();
+      expect((await list.locator('[aria-pressed="true"]').innerText()).split('\n')[0]).toBe(title);
+      expect(posts).toBe(1);
+      expect(await databaseClient.task.count({ where: { title } })).toBe(1);
+    } finally {
+      forwardPost.resolve();
+      releaseCheck.resolve();
+      releaseLater.resolve();
+    }
+  }, 30_000);
+}
+
+test('a stale deletion resolves changed links without deleting until the user confirms again', async () => {
+  const task = await seedTask('Задача перед конфликтом удаления');
+  const first = await newPage();
+  const second = await newPage(true);
+  await Promise.all([openPlanner(first), openPlanner(second)]);
+  await section(first, 'Задачи');
+  await first.getByRole('button', { name: 'Удалить задачу', exact: true }).click();
+  const confirm = first.getByRole('dialog', { name: /Удалить задачу/ });
+  const release = Promise.withResolvers<void>();
+  await first.route('**/api/planner', async route => {
+    await release.promise;
+    await route.continue();
+  });
+
+  try {
+    await createDirectoryEntry(second, 'project', 'Новый проект для задачи');
+    await createDirectoryEntry(second, 'person', 'Новый ответственный');
+    const project = await databaseClient.project.findFirstOrThrow({ where: { title: 'Новый проект для задачи' } });
+    const person = await databaseClient.person.findFirstOrThrow({ where: { name: 'Новый ответственный' } });
+    const url = new URL('/api/tasks/' + task.id, server.url).href;
+    const patch = await second.request.patch(url, {
+      headers: { 'If-Match': '"1"' }, data: { projectId: project.id, ownerId: person.id },
+    });
+    expect(patch.status()).toBe(200);
+
+    const [conflict] = await Promise.all([
+      first.waitForResponse(response => response.request().method() === 'DELETE'),
+      confirm.getByRole('button', { name: 'Удалить', exact: true }).click(),
+    ]);
+    expect(conflict.status()).toBe(412);
+    await confirm.getByText('Актуальная запись', { exact: true }).click();
+    const values = confirm.locator('.entry-current dd');
+    expect(await values.allTextContents()).toContain(project.id);
+    expect(await values.allTextContents()).toContain(person.id);
+
+    const latest = first.waitForResponse('**/api/planner');
+    release.resolve();
+    await returnToTab(first);
+    expect((await latest).status()).toBe(200);
+    await first.locator('.tasks-project-link').getByText('Новый проект для задачи', { exact: true }).waitFor({ state: 'attached' });
+    expect(await values.allTextContents()).toContain('Новый проект для задачи');
+    expect(await values.allTextContents()).toContain('Новый ответственный');
+    expect(await databaseClient.task.findUnique({ where: { id: task.id } }))
+      .toMatchObject({ version: 2, projectId: project.id, ownerId: person.id });
+
+    await confirm.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await confirm.waitFor({ state: 'hidden' });
+    expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(1);
+    const [removed] = await Promise.all([
+      first.waitForResponse(response => response.request().method() === 'DELETE'),
+      removeFromSection(first, 'Удалить задачу'),
+    ]);
+    expect(removed.status()).toBe(204);
+    expect(removed.request().headers()['if-match']).toBe('"2"');
+    expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(0);
+  } finally {
+    release.resolve();
+  }
 }, 30_000);

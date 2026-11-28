@@ -5,7 +5,6 @@
     day.setUTCFullYear(year, month, date);
     return day;
   }
-  const localDay = (now = new Date()) => utcDay(now.getFullYear(), now.getMonth(), now.getDate());
   const monthStart = (date, offset = 0) => utcDay(date.getUTCFullYear(), date.getUTCMonth() + offset, 1);
   const shiftDay = (date, offset) => utcDay(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + offset);
   const seasons = ['winter', 'spring', 'summer', 'autumn'];
@@ -41,7 +40,7 @@
   const taskById = (id, tasks) => tasks.find(task => task.id === id);
 
   if (typeof module === 'object') {
-    module.exports = { dayKey, localDay, monthDays, monthStart, tasksFor, taskById, taskCountLabel, seasonFor, plannerSchedule };
+    module.exports = { dayKey, monthDays, monthStart, tasksFor, taskById, taskCountLabel, seasonFor, plannerSchedule };
     return;
   }
   window.plannerSchedule = plannerSchedule;
@@ -110,7 +109,7 @@
     const previewAgenda = document.querySelector('#preview-agenda');
     const previewEmpty = document.querySelector('#preview-empty');
 
-    let today = localDay();
+    let today = utcDay(1970, 0, 1);
     let hasDate = false;
     let availableTasks = [];
     let month = monthStart(today);
@@ -125,8 +124,10 @@
       const entries = readEntries();
       availableTasks = entries.tasks;
       if (!entries.today) return;
+      const followingToday = !pinned && cursor === dayKey(today);
+      const moved = entries.today !== dayKey(today);
       today = new Date(entries.today);
-      if (!hasDate) {
+      if (!hasDate || followingToday && moved) {
         hasDate = true;
         month = monthStart(today);
         cursor = dayKey(today);
