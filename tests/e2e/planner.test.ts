@@ -1312,7 +1312,7 @@ test('a task conflict shows unknown reference IDs then resolves names and keeps 
   }
 }, 30_000);
 
-test('a task rebase preserves server tags when only the description changes', async () => {
+test('a task rebase preserves server title and tags when only the description changes', async () => {
   const task = await seedTask('Задача с метками из API');
   const page = await newPage();
   await openPlanner(page);
@@ -1321,9 +1321,10 @@ test('a task rebase preserves server tags when only the description changes', as
   const description = 'Уточнение из черновика';
   await form.getByLabel('Описание').fill(description);
 
+  const title = 'План\nРепетиция';
   const tags = ['План, этап 1', 'срочно', 'срочно'];
   const url = new URL('/api/tasks/' + task.id, server.url).href;
-  const remote = await page.request.patch(url, { headers: { 'If-Match': '"1"' }, data: { tags } });
+  const remote = await page.request.patch(url, { headers: { 'If-Match': '"1"' }, data: { title, tags } });
   expect(remote.status()).toBe(200);
 
   const save = form.getByRole('button', { name: 'Сохранить', exact: true });
@@ -1334,6 +1335,7 @@ test('a task rebase preserves server tags when only the description changes', as
   expect(conflict.status()).toBe(412);
   await form.getByText('Актуальная запись', { exact: true }).click();
   await form.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+  expect(await form.getByLabel('Название').inputValue()).toBe('ПланРепетиция');
   expect(await form.getByLabel('Метки через запятую').inputValue()).toBe('План, этап 1, срочно, срочно');
   expect(await form.getByLabel('Описание').inputValue()).toBe(description);
 
@@ -1344,8 +1346,51 @@ test('a task rebase preserves server tags when only the description changes', as
   expect(saved.status()).toBe(200);
   expect(saved.request().postDataJSON()).toEqual({ description });
   await form.waitFor({ state: 'hidden' });
-  expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ description, tags });
+  expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } }))
+    .toMatchObject({ title, description, tags });
 }, 30_000);
+
+for (const [collection, sectionName, editor, field, label] of [
+  ['projects', 'Проекты', 'Редактировать проект', 'title', 'Название'],
+  ['people', 'Люди', 'Редактировать человека', 'name', 'Имя'],
+] as const) {
+  test(`renaming in ${collection} preserves server description line endings after rebasing`, async () => {
+    const { project, person } = await seedLinks();
+    const entry = collection === 'projects' ? project : person;
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, sectionName);
+    const form = await openDirectoryEditor(page, editor);
+    const name = 'Уточнённое название';
+    const rename = { [field]: name };
+    await form.getByLabel(label).fill(name);
+
+    const description = 'Первая строка\r\nВторая строка';
+    const fields = collection === 'people' ? { description, role: 'Руководитель\nсмены' } : { description };
+    const url = new URL('/api/' + collection + '/' + entry.id, server.url).href;
+    const remote = await page.request.patch(url, { headers: { 'If-Match': '"1"' }, data: fields });
+    expect(remote.status()).toBe(200);
+
+    const save = form.getByRole('button', { name: 'Сохранить', exact: true });
+    const [conflict] = await Promise.all([
+      page.waitForResponse(response => response.url() === url && response.request().method() === 'PATCH'),
+      save.click(),
+    ]);
+    expect(conflict.status()).toBe(412);
+    await form.getByText('Актуальная запись', { exact: true }).click();
+    await form.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+    expect(await form.getByLabel('Описание').inputValue()).toBe('Первая строка\nВторая строка');
+
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.url() === url && response.request().method() === 'PATCH'),
+      save.click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    expect(saved.request().postDataJSON()).toEqual(rename);
+    expect(await saved.json()).toMatchObject({ ...fields, ...rename });
+    await form.waitFor({ state: 'hidden' });
+  }, 30_000);
+}
 
 for (const failedRead of [false, true]) {
   test(failedRead ? 'confirmed creation can retry a failed snapshot and still select the record'

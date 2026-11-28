@@ -22,7 +22,8 @@
     let statusTimer;
     let removing = false;
     let activeConflict;
-    const renderedTags = new WeakMap();
+    const renderedValues = new WeakMap();
+    const controlNames = { name: 'title', projectId: 'project', ownerId: 'owner' };
 
     const data = window.plannerData;
     const formValues = form => valuesFor(form.dataset.collection, form);
@@ -130,22 +131,27 @@
     data.subscribe(refreshDraftContext);
 
     function valuesFor(collection, form) {
-      const values = Object.fromEntries(new FormData(form));
-      if (collection === 'projects') return { title: values.title, description: values.description };
+      const fields = new FormData(form);
+      const rendered = renderedValues.get(form);
+      function read(key) {
+        const field = controlNames[key] ?? key;
+        const text = fields.get(field);
+        if (rendered?.fields.get(field) === text) return rendered.values[key];
+        if (key === 'tags') return [...new Set(text.split(',').map(tag => tag.trim()).filter(Boolean))];
+        return text;
+      }
+      if (collection === 'projects') return { title: read('title'), description: read('description') };
       if (collection === 'people') return {
-        name: values.title, description: values.description, role: values.role, avatar: values.avatar || null,
+        name: read('name'), description: read('description'), role: read('role'), avatar: read('avatar') || null,
       };
-      const rendered = renderedTags.get(form);
       return {
-        title: values.title,
-        description: values.description,
-        date: values.date || null,
-        time: values.time || null,
-        projectId: values.project || null,
-        ownerId: values.owner || null,
-        tags: rendered?.text === values.tags
-          ? rendered.tags
-          : [...new Set(values.tags.split(',').map(tag => tag.trim()).filter(Boolean))],
+        title: read('title'),
+        description: read('description'),
+        date: read('date') || null,
+        time: read('time') || null,
+        projectId: read('projectId') || null,
+        ownerId: read('ownerId') || null,
+        tags: read('tags'),
       };
     }
 
@@ -162,27 +168,17 @@
     }
 
     function fillValues(collection, form, values) {
-      const fields = {
-        title: values.name ?? values.title, description: values.description,
-      };
-      if (collection === 'tasks') Object.assign(fields, {
-        date: values.date, time: values.time, project: values.projectId, owner: values.ownerId,
-        tags: values.tags.join(', '),
-      });
-      if (collection === 'people') Object.assign(fields, { role: values.role, avatar: values.avatar });
-      for (const [key, value] of Object.entries(fields)) {
-        const control = form.elements.namedItem(key);
+      for (const [key, value] of Object.entries(values)) {
+        const control = form.elements.namedItem(controlNames[key] ?? key);
         if (control instanceof HTMLSelectElement && value &&
             ![...control.options].some(option => option.value === value)) {
           control.append(new Option(value, value));
         }
-        control.value = value ?? '';
+        control.value = key === 'tags' ? value.join(', ') : value ?? '';
       }
-      if (collection === 'tasks') {
-        // Commas and duplicate tags can be part of the stored array.
-        renderedTags.set(form, { text: form.elements.namedItem('tags').value, tags: values.tags });
-        refreshChoices(form);
-      }
+      if (collection === 'tasks') refreshChoices(form);
+      // Form controls can normalize text when displaying a stored value.
+      renderedValues.set(form, { fields: new FormData(form), values });
     }
 
     function showCurrent(details, entry, collection) {
