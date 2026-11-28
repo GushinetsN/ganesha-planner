@@ -179,16 +179,19 @@
       }
       list.replaceChildren(...matches.map(person => {
         const { row, button } = buttonRow(person.name, 'tasks-row people-name-row');
-        button.dataset.recordId = person.id;
+        const { id } = person;
+        button.dataset.recordId = id;
         button.prepend(avatars.badge(person.name, person.avatar));
         button.setAttribute('aria-controls', 'people-details');
-        button.setAttribute('aria-pressed', String(person.id === selected));
+        button.setAttribute('aria-pressed', String(id === selected));
         button.addEventListener('click', () => leaveDraft(() => {
-          button.focus({ preventScroll: true });
-          if (person.id === selected) return;
+          const currentButton = list.querySelector(`[data-record-id="${id}"]`);
+          if (!currentButton) return;
+          currentButton.focus({ preventScroll: true });
+          if (id === selected) return;
           list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-          button.setAttribute('aria-pressed', 'true');
-          selected = person.id;
+          currentButton.setAttribute('aria-pressed', 'true');
+          selected = id;
           showDetails();
         }));
         return row;

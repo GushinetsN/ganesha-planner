@@ -215,11 +215,13 @@
         choice.setAttribute('aria-controls', details.id);
         choice.setAttribute('aria-pressed', String(id === selected));
         choice.addEventListener('click', () => leaveDraft(() => {
-          choice.focus({ preventScroll: true });
+          const currentChoice = list.querySelector(`[data-record-id="${id}"]`);
+          if (!currentChoice) return;
+          currentChoice.focus({ preventScroll: true });
           preferred = id;
           if (id === activeProject) return;
           list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-          choice.setAttribute('aria-pressed', 'true');
+          currentChoice.setAttribute('aria-pressed', 'true');
           showProject(id);
         }));
         return listItem(choice);

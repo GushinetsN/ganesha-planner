@@ -632,6 +632,63 @@ async function openDirectoryEditor(page: Page, label: 'Редактироват�
   return page.getByRole('dialog', { name: label, exact: true });
 }
 
+for (const { collection, sectionName, formName, field, label, removeLabel } of [
+  { collection: 'tasks', sectionName: 'Задачи', formName: 'Новая задача', field: 'title', label: 'Название', removeLabel: 'Удалить задачу' },
+  { collection: 'projects', sectionName: 'Проекты', formName: 'Новый проект', field: 'title', label: 'Название', removeLabel: 'Удалить проект' },
+  { collection: 'people', sectionName: 'Люди', formName: 'Новый человек', field: 'name', label: 'Имя', removeLabel: 'Удалить человека' },
+]) {
+  for (const deleted of [true, false]) {
+    test(`deferred selection in ${collection} handles a ${deleted ? 'deleted' : 'renamed'} target`, async () => {
+      const other = await newPage();
+      const page = await newPage();
+      const collectionUrl = new URL(`/api/${collection}`, server.url);
+      const originalName = 'Бета';
+      const remainingName = 'Альфа';
+      const updatedName = 'Гамма';
+      const first = await other.request.post(collectionUrl.href, {
+        data: { requestId: crypto.randomUUID(), [field]: remainingName },
+      });
+      expect(first.status()).toBe(201);
+      const second = await other.request.post(collectionUrl.href, {
+        data: { requestId: crypto.randomUUID(), [field]: originalName },
+      });
+      expect(second.status()).toBe(201);
+      const { id, version } = await second.json();
+
+      await openPlanner(page);
+      await section(page, sectionName);
+      const list = page.locator('.records-index');
+      const target = list.getByText(originalName, { exact: true });
+      await page.getByRole('button', { name: 'Создать', exact: true }).click();
+      const draft = page.getByRole('form', { name: formName, exact: true });
+      await draft.getByLabel(label).fill('Незаконченная запись');
+      await target.click();
+      const confirm = page.getByRole('dialog', { name: 'Несохранённые изменения' });
+      await confirm.waitFor();
+
+      const url = `${collectionUrl.href}/${id}`;
+      const headers = { 'If-Match': `"${version}"` };
+      const changed = deleted ? await other.request.delete(url, { headers })
+        : await other.request.patch(url, { headers, data: { [field]: updatedName } });
+      expect(changed.status()).toBe(deleted ? 204 : 200);
+      await returnToTab(page);
+      await target.waitFor({ state: 'detached' });
+      if (!deleted) await list.getByText(updatedName, { exact: true }).waitFor({ state: 'attached' });
+
+      await confirm.getByRole('button', { name: 'Выйти без сохранения' }).click();
+      await draft.waitFor({ state: 'hidden' });
+      const name = deleted ? remainingName : updatedName;
+      const selected = list.getByRole('button', { name, exact: true });
+      expect(await page.getByRole('heading', { name, exact: true }).isVisible()).toBe(true);
+      expect(await selected.getAttribute('aria-pressed')).toBe('true');
+      expect(await list.getByRole('button', { pressed: true }).count()).toBe(1);
+      if (!deleted) expect(await selected.evaluate(button => button === document.activeElement)).toBe(true);
+      await page.getByRole('button', { name: removeLabel, exact: true }).click();
+      await page.getByRole('dialog', { name: `${removeLabel} «${name}»?`, exact: true }).waitFor();
+    }, 30_000);
+  }
+}
+
 test('mandala creates linked records and the same task opens across the three views', async () => {
   const phone = await newPage(true);
   const desktop = await newPage();

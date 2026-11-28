@@ -198,14 +198,18 @@
       const row = document.createElement('li');
       const button = element('button', 'tasks-row', '');
       button.type = 'button';
-      button.dataset.taskId = task.id;
+      const { id } = task;
+      button.dataset.taskId = id;
       button.setAttribute('aria-controls', 'tasks-details');
       button.setAttribute('aria-pressed', String(task === selectedTask));
       button.addEventListener('click', () => leaveDraft(() => {
-        button.focus({ preventScroll: true });
+        const currentButton = list.querySelector(`[data-task-id="${id}"]`);
+        const currentTask = tasks.find(task => task.id === id);
+        if (!currentButton || !currentTask) return;
+        currentButton.focus({ preventScroll: true });
         list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-        button.setAttribute('aria-pressed', 'true');
-        selectedTask = task;
+        currentButton.setAttribute('aria-pressed', 'true');
+        selectedTask = currentTask;
         showDetails();
       }));
 
