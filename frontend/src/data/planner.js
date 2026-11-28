@@ -42,7 +42,7 @@
       const body = await response.json().catch(() => null);
       const problem = new Error(body?.error?.message || 'Сервер ежедневника вернул ошибку.');
       const code = body?.error?.code;
-      if (response.status === 412 && code === 'version_conflict') {
+      if (response.status === 412 && code === 'version_conflict' && body.current !== undefined) {
         problem.current = body.current;
         problem.rejected = true;
         throw problem;
@@ -149,14 +149,17 @@
     return storedRecord(collection, id);
   }
 
-  async function reconcileDirectoryRemoval(collection, id) {
+  async function reconcileMissingRecord(collection, id) {
+    if (collection === 'tasks') return applyRecord(collection, id, null);
+
     requiredTaskRead = latest + 1;
-    if (await readAfterWrite(requiredTaskRead)) return;
+    if (await readAfterWrite(requiredTaskRead)) return null;
 
     // Keep the confirmed removal visible while a new snapshot is unavailable.
     const records = state.snapshot[collection].filter(record => record.id !== id);
     const snapshot = { ...state.snapshot, [collection]: records };
     publish({ ...state, snapshot, entries: present(snapshot) });
+    return null;
   }
 
   function ensureTaskVersions() {
@@ -181,17 +184,15 @@
       if (!original && entry && appliedRead !== readBeforeWrite && !storedRecord(collection, entry.id)) {
         return await confirmCreated(collection, entry.id);
       }
-      if (!payload && collection !== 'tasks') {
-        await reconcileDirectoryRemoval(collection, id);
-        return null;
-      }
+      if (!payload) return await reconcileMissingRecord(collection, id);
       return applyRecord(collection, entry?.id ?? id, entry, Boolean(original));
     } catch (problem) {
       if ('current' in problem) {
-        problem.current = applyRecord(collection, id, problem.current, true);
+        if (problem.current === null) await reconcileMissingRecord(collection, id);
+        else problem.current = applyRecord(collection, id, problem.current, true);
         if (!problem.current) problem.message = 'Запись удалена или недоступна.';
       }
-      if (problem.deletedId) applyRecord(collection, problem.deletedId, null);
+      if (problem.deletedId) await reconcileMissingRecord(collection, problem.deletedId);
       throw problem;
     }
   }

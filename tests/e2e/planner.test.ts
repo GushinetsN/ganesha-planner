@@ -880,6 +880,162 @@ for (const failedRead of [false, true]) {
   }, 30_000);
 }
 
+test('retrying a lost project deletion keeps its task read-only until a fresh snapshot arrives', async () => {
+  const { plannerId, project } = await seedLinks();
+  const task = await databaseClient.task.create({
+    data: { plannerId, title: 'Задача после потерянного ответа', projectId: project.id },
+  });
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Проекты');
+  await page.getByRole('button', { name: 'Удалить проект', exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: /Удалить проект/ });
+  const submit = confirm.getByRole('button', { name: 'Удалить', exact: true });
+
+  const captured = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route('**/api/planner', async route => {
+    reads++;
+    if (reads === 2) return route.abort();
+    if (reads > 2) return route.continue();
+    const snapshot = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({ response: snapshot, headers: { ...snapshot.headers(), 'x-test-snapshot': 'pre-delete' } });
+  });
+
+  const projectUrl = new URL('/api/projects/' + project.id, server.url).href;
+  await page.route(projectUrl, async route => {
+    const deleted = await route.fetch();
+    expect(deleted.status()).toBe(204);
+    await route.abort();
+  }, { times: 1 });
+
+  try {
+    await returnToTab(page);
+    await captured.promise;
+    await submit.click();
+    await confirm.getByRole('alert').waitFor();
+
+    const rejected = page.waitForResponse(projectUrl);
+    await submit.click();
+    const conflict = await rejected;
+    expect(conflict.status()).toBe(412);
+    expect((await conflict.json()).current).toBeNull();
+    await confirm.getByText('Запись удалена или недоступна.', { exact: true }).waitFor();
+    expect(await submit.isDisabled()).toBe(true);
+
+    const stale = page.waitForResponse(response => response.headers()['x-test-snapshot'] === 'pre-delete');
+    release.resolve();
+    await (await stale).finished();
+    await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+
+    await confirm.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await page.getByText('Проектов пока нет.', { exact: true }).waitFor();
+    expect(await page.getByText('Проект удалён', { exact: true }).isVisible()).toBe(false);
+    await section(page, 'Задачи');
+    await page.locator('.tasks-list').getByText(task.title, { exact: true }).waitFor();
+
+    await page.getByRole('button', { name: 'Редактировать задачу', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'Редактировать задачу' });
+    expect(await editor.isVisible()).toBe(false);
+    await page.locator('#planner-load').waitFor({ state: 'hidden' });
+
+    await editTask(page);
+    expect(await editor.getByLabel('Проект', { exact: true }).inputValue()).toBe('');
+    await editor.getByLabel('Описание').fill('Сохранено после обновления');
+    await editor.getByRole('button', { name: 'Сохранить' }).click();
+    await editor.waitFor({ state: 'hidden' });
+    expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({
+      projectId: null, version: 3, description: 'Сохранено после обновления',
+    });
+  } finally {
+    release.resolve();
+  }
+}, 30_000);
+
+
+test('a directory edit conflict preserves the draft when its linked record was deleted', async () => {
+  const { plannerId, person } = await seedLinks();
+  await databaseClient.task.create({ data: { plannerId, title: 'Задача без прежнего ответственного', ownerId: person.id } });
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Люди');
+  const form = await openDirectoryEditor(page, 'Редактировать человека');
+  await form.getByLabel('Роль').fill('Незавершённая правка');
+
+  const personUrl = new URL('/api/people/' + person.id, server.url).href;
+  expect((await page.request.delete(personUrl, { headers: { 'If-Match': '"1"' } })).status()).toBe(204);
+  await page.route('**/api/planner', route => route.abort(), { times: 1 });
+
+  const rejected = page.waitForResponse(personUrl);
+  await form.getByRole('button', { name: 'Сохранить' }).click();
+  expect((await rejected).status()).toBe(412);
+  await form.getByText('Запись удалена или недоступна.', { exact: true }).waitFor();
+  expect(await form.getByLabel('Роль').inputValue()).toBe('Незавершённая правка');
+  expect(await form.getByRole('button', { name: 'Сохранить' }).isDisabled()).toBe(true);
+  await form.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await page.getByRole('button', { name: 'Выйти без сохранения' }).click();
+
+  await section(page, 'Задачи');
+  await page.getByRole('button', { name: 'Редактировать задачу', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Редактировать задачу' });
+  expect(await editor.isVisible()).toBe(false);
+  await page.locator('#planner-load').waitFor({ state: 'hidden' });
+  await editTask(page);
+  expect(await editor.getByLabel('Ответственный', { exact: true }).inputValue()).toBe('');
+}, 30_000);
+
+test('a deleted directory creation receipt keeps its linked task read-only pending refresh', async () => {
+  const task = await seedTask('Задача при повторе создания проекта');
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Проекты');
+  await page.getByRole('button', { name: 'Создать', exact: true }).click();
+  const form = page.getByRole('form', { name: 'Новый проект' });
+  const title = 'Проект с потерянным ответом';
+  await form.getByLabel('Название').fill(title);
+
+  const created = Promise.withResolvers<string>();
+  await page.route('**/api/projects', async route => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    created.resolve((await response.json()).id);
+    await route.abort();
+  }, { times: 1 });
+  await form.getByRole('button', { name: 'Создать' }).click();
+  const retry = form.getByRole('button', { name: 'Повторить сохранение' });
+  await retry.waitFor();
+
+  const projectId = await created.promise;
+  const taskUrl = new URL('/api/tasks/' + task.id, server.url).href;
+  expect((await page.request.patch(taskUrl, {
+    headers: { 'If-Match': '"1"' }, data: { projectId },
+  })).status()).toBe(200);
+  await returnToTab(page);
+  await page.locator('.projects-list').getByText(title, { exact: true }).waitFor();
+
+  const projectUrl = new URL('/api/projects/' + projectId, server.url).href;
+  expect((await page.request.delete(projectUrl, { headers: { 'If-Match': '"1"' } })).status()).toBe(204);
+  await page.route('**/api/planner', route => route.abort(), { times: 1 });
+  const replay = page.waitForResponse('**/api/projects');
+  await retry.click();
+  expect((await replay).status()).toBe(410);
+  await form.waitFor({ state: 'hidden' });
+  await page.getByText('Запись была сохранена, а затем удалена.', { exact: true }).waitFor();
+  await page.getByText('Проектов пока нет.', { exact: true }).waitFor();
+
+  await section(page, 'Задачи');
+  await page.getByRole('button', { name: 'Редактировать задачу', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Редактировать задачу' });
+  expect(await editor.isVisible()).toBe(false);
+  await page.locator('#planner-load').waitFor({ state: 'hidden' });
+  await editTask(page);
+  expect(await editor.getByLabel('Проект', { exact: true }).inputValue()).toBe('');
+}, 30_000);
+
+
 test('a live task form refreshes reference options without dropping a deleted choice or the draft', async () => {
   const { project, person } = await seedLinks('Первый проект', 'Первый человек');
   const first = await newPage();
