@@ -22,6 +22,7 @@
     let statusTimer;
     let removing = false;
     let activeConflict;
+    const renderedTags = new WeakMap();
 
     const data = window.plannerData;
     const formValues = form => valuesFor(form.dataset.collection, form);
@@ -137,6 +138,7 @@
       if (collection === 'people') return {
         name: values.title, description: values.description, role: values.role, avatar: values.avatar || null,
       };
+      const rendered = renderedTags.get(form);
       return {
         title: values.title,
         description: values.description,
@@ -144,7 +146,9 @@
         time: values.time || null,
         projectId: values.project || null,
         ownerId: values.owner || null,
-        tags: [...new Set(values.tags.split(',').map(tag => tag.trim()).filter(Boolean))],
+        tags: rendered?.text === values.tags
+          ? rendered.tags
+          : [...new Set(values.tags.split(',').map(tag => tag.trim()).filter(Boolean))],
       };
     }
 
@@ -177,7 +181,11 @@
         }
         control.value = value ?? '';
       }
-      if (collection === 'tasks') refreshChoices(form);
+      if (collection === 'tasks') {
+        // Commas and duplicate tags can be part of the stored array.
+        renderedTags.set(form, { text: form.elements.namedItem('tags').value, tags: values.tags });
+        refreshChoices(form);
+      }
     }
 
     function showCurrent(details, entry, collection) {

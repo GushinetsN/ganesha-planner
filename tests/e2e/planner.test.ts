@@ -959,6 +959,41 @@ test('a task conflict shows unknown reference IDs then resolves names and keeps 
   }
 }, 30_000);
 
+test('a task rebase preserves server tags when only the description changes', async () => {
+  const task = await seedTask('Задача с метками из API');
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  const form = await editTask(page);
+  const description = 'Уточнение из черновика';
+  await form.getByLabel('Описание').fill(description);
+
+  const tags = ['План, этап 1', 'срочно', 'срочно'];
+  const url = new URL('/api/tasks/' + task.id, server.url).href;
+  const remote = await page.request.patch(url, { headers: { 'If-Match': '"1"' }, data: { tags } });
+  expect(remote.status()).toBe(200);
+
+  const save = form.getByRole('button', { name: 'Сохранить', exact: true });
+  const [conflict] = await Promise.all([
+    page.waitForResponse(response => response.url() === url && response.request().method() === 'PATCH'),
+    save.click(),
+  ]);
+  expect(conflict.status()).toBe(412);
+  await form.getByText('Актуальная запись', { exact: true }).click();
+  await form.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+  expect(await form.getByLabel('Метки через запятую').inputValue()).toBe('План, этап 1, срочно, срочно');
+  expect(await form.getByLabel('Описание').inputValue()).toBe(description);
+
+  const [saved] = await Promise.all([
+    page.waitForResponse(response => response.url() === url && response.request().method() === 'PATCH'),
+    save.click(),
+  ]);
+  expect(saved.status()).toBe(200);
+  expect(saved.request().postDataJSON()).toEqual({ description });
+  await form.waitFor({ state: 'hidden' });
+  expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ description, tags });
+}, 30_000);
+
 for (const failedRead of [false, true]) {
   test(failedRead ? 'confirmed creation can retry a failed snapshot and still select the record'
     : 'confirmed creation waits for the superseding snapshot before selecting the record', async () => {
