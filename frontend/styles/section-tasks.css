@@ -139,16 +139,16 @@ body:has(.planner-records) { overflow: clip; }
 .records-editor .entry-actions { flex-wrap: wrap; }
 
 @container (max-width: 275px) {
-  .records-editor [data-entry-task-fields] {
+  .records-editor .entry-task-details {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     gap: 8px;
   }
-  .records-editor [data-entry-task-fields] input { padding-inline: 5px; }
+  .records-editor .entry-task-details input { padding-inline: 5px; }
   .records-editor .entry-fields label:has(select) { grid-column: 1 / -1; }
 }
 
-@container (max-width: 220px) {
-  .records-editor [data-entry-task-fields] { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 270px) {
+  .records-editor .entry-task-details { grid-template-columns: minmax(0, 1fr); }
 }
 
 .records-filters {

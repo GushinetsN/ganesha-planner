@@ -123,6 +123,22 @@ test('initial API error can be retried and the snapshot ignores old browser data
   await page.getByText('В ежедневнике пока нет людей.').waitFor();
 }, 30_000);
 
+test('a narrow task editor gives date and time their own rows', async () => {
+  for (const width of [710, 860]) {
+    const page = await newPage();
+    await page.setViewportSize({ width, height: 850 });
+    await openPlanner(page);
+    const form = await openTaskForm(page, 'Задача в узкой форме');
+    const formBox = (await form.boundingBox())!;
+    const dateBox = (await form.getByLabel('Дата', { exact: true }).boundingBox())!;
+    const timeBox = (await form.getByLabel('Время').boundingBox())!;
+
+    expect(dateBox.width).toBeCloseTo(formBox.width, 0);
+    expect(timeBox.width).toBeCloseTo(formBox.width, 0);
+    expect(timeBox.y).toBeGreaterThanOrEqual(dateBox.y + dateBox.height);
+  }
+}, 30_000);
+
 test('an already-open profile sees one timed task on return and after API restart', async () => {
   const phone = await newPage(true);
   const desktop = await newPage();
