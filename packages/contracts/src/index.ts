@@ -81,3 +81,26 @@ export const createTaskSchema = taskFields.extend({
 }).refine(requiresDate, missingDateError);
 
 export const taskConflictSchema = apiErrorSchema.extend({ current: taskSchema.nullable() });
+
+const directoryName = z.string({ error: 'Укажите название или имя.' }).trim().normalize()
+  .min(1, 'Укажите название или имя.').max(120, 'Укажите не более 120 символов.');
+const role = z.string().trim().max(120, 'В роли должно быть не более 120 символов.');
+const projectFields = z.object({ title: directoryName, description: taskFields.shape.description });
+const personFields = z.object({
+  name: directoryName, description: taskFields.shape.description, role, avatar: avatarSchema.nullable(),
+});
+
+export const createProjectSchema = projectFields.extend({
+  requestId: requestIdSchema, description: projectFields.shape.description.default(''),
+});
+export const createPersonSchema = personFields.extend({
+  requestId: requestIdSchema,
+  description: personFields.shape.description.default(''),
+  role: role.default(''),
+  avatar: personFields.shape.avatar.default(null),
+});
+
+export const patchProjectSchema = projectFields.partial().strict()
+  .refine(patch => Object.keys(patch).length > 0, 'Укажите поля проекта, которые нужно изменить.');
+export const patchPersonSchema = personFields.partial().strict()
+  .refine(patch => Object.keys(patch).length > 0, 'Укажите поля человека, которые нужно изменить.');

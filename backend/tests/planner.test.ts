@@ -227,3 +227,158 @@ test('one concurrent PATCH wins, stale PATCH and DELETE return the current task'
   expect((await changeTask(task.id, current.version)).status).toBe(204);
   expect(await api.db.task.count({ where: { id: task.id } })).toBe(0);
 });
+
+type Directory = 'projects' | 'people';
+type DirectoryRecord = { id: string; version: number; description: string; title?: string; name?: string; role?: string; avatar?: string | null };
+
+function directoryRequest(kind: Directory, payload?: Record<string, unknown>, record?: DirectoryRecord) {
+  const operation = record ? (payload ? 'PATCH' : 'DELETE') : 'POST';
+  return fetch(new URL('/api/' + kind + (record ? '/' + record.id : ''), api.url), {
+    method: operation,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(record ? { 'If-Match': `"${record.version}"` } : {}),
+    },
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+}
+
+async function addDirectory(kind: Directory, fields: Record<string, unknown>): Promise<DirectoryRecord> {
+  const response = await directoryRequest(kind, { requestId: crypto.randomUUID(), ...fields });
+  expect(response.status).toBe(201);
+  return await response.json();
+}
+
+test('directories normalize names independently and retry concurrent creates by UUID', async () => {
+  const label = 'Ёлка';
+  const project = { requestId: crypto.randomUUID(), title: ' ' + label + ' ', description: 'План' };
+  const people = {
+    requestId: crypto.randomUUID(), name: label, description: 'Ответственность', role: 'Режиссёр', avatar: 'kali',
+  };
+  for (const [kind, payload, nameField] of [
+    ['projects', project, 'title'], ['people', people, 'name'],
+  ] as const) {
+    const responses = await Promise.all([directoryRequest(kind, payload), directoryRequest(kind, payload)]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 201]);
+    const records = await Promise.all(responses.map(response => response.json()));
+    expect(records[0]).toEqual(records[1]);
+    expect(records[0]).toMatchObject({ [nameField]: label, version: 1, description: payload.description });
+    expect((await directoryRequest(kind, { ...payload, description: 'Другая запись' })).status).toBe(409);
+    const duplicate = await directoryRequest(kind, {
+      ...payload, requestId: crypto.randomUUID(), [nameField]: '   Е\u0308ЛКА ',
+    });
+    expect(duplicate.status).toBe(409);
+    expect((await duplicate.json()).error.code).toBe('duplicate_name');
+  }
+  expect((await directoryRequest('people', { requestId: crypto.randomUUID(), name: 'Имя', avatar: 'unknown' })).status)
+    .toBe(422);
+  const snapshot = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(snapshot.projects.filter(project => project.title === label)).toHaveLength(1);
+  expect(snapshot.people.filter(person => person.name === label))
+    .toEqual([expect.objectContaining({ role: people.role, description: people.description, avatar: 'kali' })]);
+});
+
+test('directory changes retain links, stale deletion rolls back, and deletion versions detached tasks', async () => {
+  const project = await addDirectory('projects', { title: 'Для привязки' });
+  const person = await addDirectory('people', { name: 'Для привязки', avatar: 'hanuman' });
+  const fields = {
+    title: 'Задача со связями', date: '2026-11-29', time: '09:05', projectId: project.id, ownerId: person.id,
+  };
+  const task = taskSchema.parse(await (await postTask({ requestId: crypto.randomUUID(), ...fields })).json());
+  const projectChange = await directoryRequest('projects', { title: 'Проект переименован' }, project);
+  const personChange = await directoryRequest('people', { name: 'Человек переименован', avatar: null }, person);
+  expect(projectChange.status).toBe(200);
+  expect(personChange.status).toBe(200);
+  const newProject: DirectoryRecord = await projectChange.json();
+  const newPerson: DirectoryRecord = await personChange.json();
+  expect(newProject).toMatchObject({ id: project.id, version: 2, title: 'Проект переименован' });
+  expect(newPerson).toMatchObject({ id: person.id, version: 2, name: 'Человек переименован', avatar: null });
+
+  const before = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(before.projects.find(entry => entry.id === newProject.id)).toMatchObject({ title: 'Проект переименован', version: 2 });
+  expect(before.people.find(entry => entry.id === newPerson.id)).toMatchObject({ name: 'Человек переименован', version: 2 });
+  expect(before.tasks.find(entry => entry.id === task.id)).toEqual(task);
+  for (const [kind, old, current] of [['projects', project, newProject], ['people', person, newPerson]] as const) {
+    const stalePatch = await directoryRequest(kind, { description: 'Устаревший текст' }, old);
+    const staleDelete = await directoryRequest(kind, undefined, old);
+    expect(stalePatch.status).toBe(412);
+    expect(staleDelete.status).toBe(412);
+    expect((await staleDelete.json()).current).toEqual(current);
+  }
+  const unchanged = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(unchanged).toEqual(before);
+
+  expect((await directoryRequest('projects', undefined, newProject)).status).toBe(204);
+  const afterProject = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(afterProject.projects.some(entry => entry.id === project.id)).toBe(false);
+  expect(afterProject.tasks.find(entry => entry.id === task.id)).toEqual({ ...task, projectId: null, version: 2 });
+  expect((await changeTask(task.id, task.version, { title: 'Конфликт после проекта' })).status).toBe(412);
+
+  expect((await directoryRequest('people', undefined, newPerson)).status).toBe(204);
+  const afterPerson = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(afterPerson.people.some(entry => entry.id === person.id)).toBe(false);
+  expect(afterPerson.tasks.find(entry => entry.id === task.id))
+    .toEqual({ ...task, projectId: null, ownerId: null, version: 3 });
+  expect((await changeTask(task.id, 2, { title: 'Конфликт после человека' })).status).toBe(412);
+});
+
+test('directory IDs and task links cannot cross planner boundaries', async () => {
+  const foreign = await api.db.planner.create({ data: { id: crypto.randomUUID(), timeZone: 'UTC' } });
+  const project = await api.db.project.create({ data: { plannerId: foreign.id, title: 'Чужой', nameKey: 'чужой' } });
+  const person = await api.db.person.create({ data: { plannerId: foreign.id, name: 'Чужой', nameKey: 'чужой' } });
+  for (const [kind, entry] of [['projects', project], ['people', person]] as const) {
+    const deletion = await directoryRequest(kind, undefined, entry);
+    expect(deletion.status).toBe(412);
+    expect((await deletion.json()).current).toBe(null);
+  }
+  const task = taskSchema.parse(await (await postTask({ requestId: crypto.randomUUID(), title: 'Своя задача' })).json());
+  for (const link of [{ projectId: project.id }, { ownerId: person.id }]) {
+    expect((await changeTask(task.id, task.version, link)).status).toBe(422);
+    await expect(Promise.resolve(api.db.task.update({ where: { id: task.id }, data: link })))
+      .rejects.toMatchObject({ code: 'P2003' });
+  }
+  expect(await api.db.project.count({ where: { id: project.id } })).toBe(1);
+  expect(await api.db.person.count({ where: { id: person.id } })).toBe(1);
+}, 30_000);
+
+test('concurrent replay of a deleted task keeps the original receipt and does not recreate the row', async () => {
+  const payload = { requestId: crypto.randomUUID(), title: 'Удалённая задача с квитанцией' };
+  const entry = taskSchema.parse(await (await postTask(payload)).json());
+  expect((await changeTask(entry.id, entry.version)).status).toBe(204);
+
+  const retries = await Promise.all([postTask(payload), postTask(payload)]);
+  expect(retries.map(response => response.status)).toEqual([410, 410]);
+  for (const retry of retries) expect(await retry.json()).toMatchObject({
+    id: entry.id, error: { code: 'creation_deleted' },
+  });
+  expect(await api.db.task.count({ where: { title: payload.title } })).toBe(0);
+});
+
+test('directory delete wins cleanly against a concurrent new link', async () => {
+  const project = await addDirectory('projects', { title: 'Проект при одновременном удалении' });
+  const title = 'Задача при одновременном удалении';
+  const [newTask, deleted] = await Promise.all([
+    postTask({ requestId: crypto.randomUUID(), title, projectId: project.id }),
+    directoryRequest('projects', undefined, project),
+  ]);
+  expect(deleted.status).toBe(204);
+  expect([201, 422]).toContain(newTask.status);
+  const row = await api.db.task.findFirst({ where: { title } });
+  if (newTask.status === 201) expect(row).toMatchObject({ projectId: null, version: 2 });
+  else expect(row).toBeNull();
+});
+
+test('replay after deleting a project or person does not recreate the directory record', async () => {
+  for (const [kind, property] of [['projects', 'title'], ['people', 'name']] as const) {
+    const payload = { requestId: crypto.randomUUID(), [property]: 'Удалённая запись справочника' };
+    const created = await directoryRequest(kind, payload);
+    expect(created.status).toBe(201);
+    const record: DirectoryRecord = await created.json();
+    expect((await directoryRequest(kind, undefined, record)).status).toBe(204);
+    const retried = await directoryRequest(kind, payload);
+    expect(retried.status).toBe(410);
+    expect(await retried.json()).toMatchObject({ id: record.id, error: { code: 'creation_deleted' } });
+    const snapshot = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+    expect(snapshot[kind].some(entry => entry.id === record.id)).toBe(false);
+  }
+});

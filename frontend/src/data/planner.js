@@ -4,6 +4,7 @@
   let state = { snapshot: null, entries: empty, loading: true, error: '' };
   let latest = 0;
   let activeRead = null;
+  let appliedRead = null;
 
   function publish(next) {
     state = next;
@@ -43,8 +44,10 @@
         problem.rejected = true;
         throw problem;
       }
+      if (response.status === 410 && code === 'creation_deleted') problem.deletedId = body.id;
       problem.rejected = (response.status === 400 && code === 'invalid_json') ||
-        (response.status === 422 && (code === 'invalid_task' || code === 'unavailable_reference'));
+        (response.status === 409 && code === 'duplicate_name') ||
+        (response.status === 422 && ['invalid_task', 'invalid_directory', 'unavailable_reference'].includes(code));
       throw problem;
     }
     if (response.status === 204) return null;
@@ -62,6 +65,7 @@
     try {
       const snapshot = await request('/api/planner', { cache: 'no-store' });
       if (started !== latest) return;
+      appliedRead = started;
       const entries = JSON.stringify(snapshot) === JSON.stringify(state.snapshot)
         ? state.entries : present(snapshot);
       publish({ snapshot, entries, loading: false, error: '' });
@@ -72,9 +76,13 @@
     }
   }
 
-  function applyRecord(collection, id, entry) {
-    const previous = state.snapshot[collection].find(record => record.id === id);
-    if (entry && previous?.version > entry.version) return;
+  function storedRecord(collection, id) {
+    return state.snapshot[collection].find(record => record.id === id) ?? null;
+  }
+
+  function applyRecord(collection, id, entry, existing = false) {
+    const previous = storedRecord(collection, id);
+    if (entry && (existing && !previous || previous?.version > entry.version)) return previous;
     // Reject a read that started before the write, then fetch any concurrent remote changes.
     const refreshAfterWrite = activeRead !== null;
     ++latest;
@@ -84,10 +92,12 @@
     const snapshot = { ...state.snapshot, [collection]: records };
     publish({ snapshot, entries: present(snapshot), loading: false, error: '' });
     if (refreshAfterWrite) void refresh();
+    return entry;
   }
 
   async function writeRecord(collection, payload, original) {
     const id = original?.id;
+    const readBeforeWrite = appliedRead;
     const path = '/api/' + collection + (id ? '/' + id : '');
     const headers = {};
     if (payload) headers['Content-Type'] = 'application/json';
@@ -98,10 +108,19 @@
         headers,
         body: payload ? JSON.stringify(payload) : undefined,
       });
-      applyRecord(collection, entry?.id ?? id, entry);
-      return entry;
+      if (!original && entry && appliedRead !== readBeforeWrite && !storedRecord(collection, entry.id)) {
+        await refresh();
+        return storedRecord(collection, entry.id);
+      }
+      const current = applyRecord(collection, entry?.id ?? id, entry, Boolean(original));
+      if (!payload && collection !== 'tasks') void refresh();
+      return current;
     } catch (problem) {
-      if ('current' in problem) applyRecord(collection, id, problem.current);
+      if ('current' in problem) {
+        problem.current = applyRecord(collection, id, problem.current, true);
+        if (!problem.current) problem.message = 'Запись удалена или недоступна.';
+      }
+      if (problem.deletedId) applyRecord(collection, problem.deletedId, null);
       throw problem;
     }
   }

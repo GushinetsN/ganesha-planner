@@ -188,6 +188,11 @@
         try {
           entry = await window.plannerData.writeRecord('tasks', payload, expected);
         } catch (problem) {
+          if (problem.deletedId) {
+            finishDraft();
+            notify(problem.message);
+            return;
+          }
           draft.pending = false;
           draft.retryPayload = problem.rejected ? undefined : payload;
           lockFields(Boolean(draft.retryPayload));
@@ -206,7 +211,7 @@
           return;
         }
         finishDraft();
-        if (!editing) onSave(entry);
+        if (!editing && entry) onSave(entry);
         notify('Задача сохранена');
       });
       cancel.addEventListener('click', () => leaveDraft());

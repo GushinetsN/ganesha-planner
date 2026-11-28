@@ -3,6 +3,7 @@ import { serveStatic } from 'hono/bun';
 import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from './db/generated/client';
 import { readPlanner } from './modules/planner/snapshot';
+import { directoryRoutes } from './modules/planner/directories';
 import { taskRoutes } from './modules/planner/tasks';
 
 export function createApp(db: PrismaClient, now = () => new Date()) {
@@ -14,6 +15,8 @@ export function createApp(db: PrismaClient, now = () => new Date()) {
   });
   app.get('/api/planner', async (context) => context.json(await readPlanner(db, now())));
   app.route('/api/tasks', taskRoutes(db));
+  app.route('/api/projects', directoryRoutes(db, 'projects'));
+  app.route('/api/people', directoryRoutes(db, 'people'));
   app.onError((error, context) => {
     console.error(error);
     return context.json({

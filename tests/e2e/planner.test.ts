@@ -27,18 +27,18 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await databaseClient.task.deleteMany();
-});
+}, 30_000);
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(context => context.close()));
-});
+}, 30_000);
 
 afterAll(async () => {
   await browser?.close();
   await server?.stop(true);
   await databaseClient?.$disconnect();
   await database.close();
-});
+}, 30_000);
 
 async function newPage(mobile = false) {
   const context = await browser.newContext({
@@ -400,3 +400,122 @@ test('task editor discards only after confirmation and confirmed delete clears v
   expect(await page.locator('#preview-agenda [data-task]').count()).toBe(0);
   expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(0);
 }, 30_000);
+
+for (const changedElsewhere of [false, true]) {
+  test(changedElsewhere ? 'a delayed 412 cannot restore a task removed by a newer snapshot'
+    : 'a delayed PATCH cannot restore a task removed by a newer snapshot', async () => {
+    const task = await seedTask('Задача перед удалением');
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, 'Задачи');
+    const form = await editTask(page);
+    await form.getByLabel('Название').fill('Запоздавшая правка');
+    const url = new URL('/api/tasks/' + task.id, server.url);
+    if (changedElsewhere) {
+      const updated = await fetch(url, {
+        method: 'PATCH', headers: { 'If-Match': '"1"', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Удалённая правка' }),
+      });
+      expect(updated.status).toBe(200);
+    }
+
+    const captured = Promise.withResolvers<number>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/api/tasks/*', async route => {
+      const response = await route.fetch();
+      captured.resolve(response.status());
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    try {
+      await form.getByRole('button', { name: 'Сохранить' }).click();
+      expect(await captured.promise).toBe(changedElsewhere ? 412 : 200);
+      expect((await fetch(url, { method: 'DELETE', headers: { 'If-Match': '"2"' } })).status).toBe(204);
+      const latest = page.waitForResponse('**/api/planner');
+      await returnToTab(page);
+      expect((await latest).status()).toBe(200);
+      await page.locator('.tasks-list [data-task-id]').waitFor({ state: 'detached' });
+
+      const delayed = page.waitForResponse(response => response.request().method() === 'PATCH');
+      release.resolve();
+      expect((await delayed).status()).toBe(changedElsewhere ? 412 : 200);
+      if (changedElsewhere) {
+        await form.getByRole('alert').waitFor();
+        expect(await form.getByText('Актуальная запись', { exact: true }).isVisible()).toBe(false);
+        expect(await form.getByLabel('Название').inputValue()).toBe('Запоздавшая правка');
+      } else {
+        await form.waitFor({ state: 'hidden' });
+      }
+      expect(await page.locator('.tasks-list [data-task-id]').count()).toBe(0);
+      expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(0);
+    } finally {
+      release.resolve();
+    }
+  }, 30_000);
+}
+
+test('retry after a lost POST and deletion closes the form without recreating its task', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const title = 'Уже удалённая задача';
+  const form = await openTaskForm(page, title);
+  const created = Promise.withResolvers<string>();
+  await page.route('**/api/tasks', async route => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    created.resolve((await response.json()).id);
+    await route.abort();
+  }, { times: 1 });
+  await form.getByRole('button', { name: 'Создать' }).click();
+  await form.getByRole('alert').waitFor();
+  const id = await created.promise;
+  const url = new URL('/api/tasks/' + id, server.url);
+  expect((await fetch(url, { method: 'DELETE', headers: { 'If-Match': '"1"' } })).status).toBe(204);
+  await form.getByRole('button', { name: 'Повторить сохранение' }).click();
+  await form.waitFor({ state: 'hidden' });
+  await page.getByText('Запись была сохранена, а затем удалена.').waitFor();
+  expect(await databaseClient.task.count({ where: { title } })).toBe(0);
+}, 30_000);
+
+for (const deletedBeforeDelivery of [false, true]) {
+  test(deletedBeforeDelivery ? 'a delayed POST cannot undo a deletion observed by a complete snapshot'
+    : 'POST rereads a complete snapshot that was captured before creation', async () => {
+    const page = await newPage();
+    await openPlanner(page);
+    const title = 'Отложенная отправка';
+    const form = await openTaskForm(page, title);
+    const captured = Promise.withResolvers<string | null>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/api/tasks', async route => {
+      let response;
+      if (deletedBeforeDelivery) {
+        response = await route.fetch();
+        expect(response.status()).toBe(201);
+        captured.resolve((await response.json()).id);
+      } else {
+        captured.resolve(null);
+      }
+      await release.promise;
+      await route.fulfill({ response: response ?? await route.fetch() });
+    }, { times: 1 });
+
+    try {
+      await form.getByRole('button', { name: 'Создать' }).click();
+      const id = await captured.promise;
+      if (id) {
+        const url = new URL('/api/tasks/' + id, server.url);
+        expect((await fetch(url, { method: 'DELETE', headers: { 'If-Match': '"1"' } })).status).toBe(204);
+      }
+      await seedTask('Снимок получен до ответа POST');
+      await returnToTab(page);
+      await page.locator('.tasks-list').getByText('Снимок получен до ответа POST').waitFor();
+      release.resolve();
+      await form.waitFor({ state: 'hidden' });
+      const count = deletedBeforeDelivery ? 0 : 1;
+      expect(await page.locator('.tasks-list').getByText(title, { exact: true }).count()).toBe(count);
+      expect(await databaseClient.task.count({ where: { title } })).toBe(count);
+    } finally {
+      release.resolve();
+    }
+  }, 30_000);
+}

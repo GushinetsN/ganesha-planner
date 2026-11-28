@@ -2,6 +2,7 @@ import { createTaskSchema, patchTaskSchema, taskValuesSchema, type Task } from '
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { Prisma, type PrismaClient } from '../../db/generated/client';
+import { createOnce, creationResponse } from './creation';
 import { plannerId, toTask } from './snapshot';
 import { versionConflict, withVersion } from './version';
 
@@ -40,22 +41,15 @@ export function taskRoutes(db: PrismaClient) {
 
     const { requestId, ...task } = parsed.data;
     const { title, description, date, time, tags, projectId, ownerId } = task;
-    const creationSignature = Bun.CryptoHasher.hash('sha256',
-      JSON.stringify([title, description, date, time, tags, projectId, ownerId])).toString('hex');
-    const where = { plannerId_creationKey: { plannerId, creationKey: requestId } };
-    const [created] = await db.task.createManyAndReturn({
-      data: { ...taskData(task), plannerId, creationKey: requestId, creationSignature },
-      skipDuplicates: true,
-    });
-    if (created) return context.json(toTask(created), 201);
-
-    const saved = await db.task.findUniqueOrThrow({ where });
-    if (saved.creationSignature !== creationSignature) {
-      return context.json({ error: {
-        code: 'request_conflict', message: 'Запрос с этим идентификатором уже сохранил другие данные.',
-      } }, 409);
-    }
-    return context.json(toTask(saved), 200);
+    const result = await createOnce(
+      db, 'tasks', requestId, [title, description, date, time, tags, projectId, ownerId],
+      async (transaction, id) => toTask(await transaction.task.create({ data: { ...taskData(task), id, plannerId } })),
+      async (transaction, id) => {
+        const entry = await transaction.task.findUnique({ where: { id, plannerId } });
+        return entry && toTask(entry);
+      },
+    );
+    return creationResponse(context, result);
   });
 
   routes.patch('/:id', withVersion, async context => {

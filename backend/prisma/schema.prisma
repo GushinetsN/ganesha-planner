@@ -9,12 +9,13 @@ datasource db {
 }
 
 model Planner {
-  id         String      @id @db.Uuid
-  timeZone   String      @map("time_zone")
-  tasks      Task[]
-  projects   Project[]
-  people     Person[]
-  dailyCards DailyCard[]
+  id               String            @id @db.Uuid
+  timeZone         String            @map("time_zone")
+  tasks            Task[]
+  projects         Project[]
+  people           Person[]
+  dailyCards       DailyCard[]
+  creationReceipts CreationReceipt[]
 
   @@map("planners")
 }
@@ -34,10 +35,6 @@ model Task {
   owner       Person?   @relation(fields: [plannerId, ownerId], references: [plannerId, id], onDelete: Restrict)
   version     Int       @default(1)
 
-  creationKey       String? @map("creation_key") @db.Uuid
-  creationSignature String? @map("creation_signature") @db.Char(64)
-
-  @@unique([plannerId, creationKey])
   @@index([plannerId, projectId])
   @@index([plannerId, ownerId])
   @@map("tasks")
@@ -83,4 +80,24 @@ model DailyCard {
 
   @@id([plannerId, date])
   @@map("daily_cards")
+}
+
+enum CreationKind {
+  tasks
+  projects
+  people
+
+  @@map("creation_kind")
+}
+
+model CreationReceipt {
+  plannerId  String       @map("planner_id") @db.Uuid
+  planner    Planner      @relation(fields: [plannerId], references: [id], onDelete: Restrict)
+  kind       CreationKind @map("resource_kind")
+  requestId  String       @map("request_id") @db.Uuid
+  resourceId String       @map("resource_id") @db.Uuid
+  signature  String       @db.Char(64)
+
+  @@id([plannerId, kind, requestId])
+  @@map("creation_receipts")
 }
