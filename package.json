@@ -2,5 +2,11 @@
   "name": "ganesha-planner",
   "private": true,
   "packageManager": "bun@1.4.5",
-  "workspaces": ["frontend"]
+  "workspaces": ["frontend", "backend", "packages/*"],
+  "scripts": {
+    "dev": "bun run --cwd backend dev",
+    "db:deploy": "bun run --cwd backend db:deploy",
+    "test": "bun run --cwd backend test",
+    "typecheck": "bun run --cwd backend typecheck"
+  }
 }

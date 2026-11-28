@@ -1,0 +1,23 @@
+{
+  "name": "@ganesha-planner/backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run db:generate && bun src/index.ts",
+    "db:generate": "bun --bun prisma generate",
+    "db:deploy": "bun --bun prisma migrate deploy",
+    "test": "bun run db:generate && bun test tests/",
+    "typecheck": "bun run db:generate && tsc --noEmit"
+  },
+  "dependencies": {
+    "@ganesha-planner/contracts": "workspace:*",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.3",
+    "prisma": "7.10.1",
+    "typescript": "~6.0.3"
+  }
+}

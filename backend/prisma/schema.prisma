@@ -1,0 +1,82 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/db/generated"
+  runtime  = "bun"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Planner {
+  id         String      @id @db.Uuid
+  timeZone   String      @map("time_zone")
+  tasks      Task[]
+  projects   Project[]
+  people     Person[]
+  dailyCards DailyCard[]
+
+  @@map("planners")
+}
+
+model Task {
+  id          String    @id @default(uuid()) @db.Uuid
+  plannerId   String    @map("planner_id") @db.Uuid
+  planner     Planner   @relation(fields: [plannerId], references: [id], onDelete: Restrict)
+  title       String    @db.VarChar(120)
+  description String    @default("") @db.VarChar(1200)
+  date        DateTime? @map("local_date") @db.Date
+  time        DateTime? @map("local_time") @db.Time(0)
+  tags        String[]  @default([])
+  projectId   String?   @map("project_id") @db.Uuid
+  project     Project?  @relation(fields: [plannerId, projectId], references: [plannerId, id], onDelete: Restrict)
+  ownerId     String?   @map("owner_id") @db.Uuid
+  owner       Person?   @relation(fields: [plannerId, ownerId], references: [plannerId, id], onDelete: Restrict)
+  version     Int       @default(1)
+
+  @@index([plannerId, projectId])
+  @@index([plannerId, ownerId])
+  @@map("tasks")
+}
+
+model Project {
+  id          String  @id @default(uuid()) @db.Uuid
+  plannerId   String  @map("planner_id") @db.Uuid
+  planner     Planner @relation(fields: [plannerId], references: [id], onDelete: Restrict)
+  title       String  @db.VarChar(120)
+  nameKey     String  @map("name_key")
+  description String  @default("") @db.VarChar(1200)
+  version     Int     @default(1)
+  tasks       Task[]
+
+  @@unique([plannerId, id])
+  @@unique([plannerId, nameKey])
+  @@map("projects")
+}
+
+model Person {
+  id          String  @id @default(uuid()) @db.Uuid
+  plannerId   String  @map("planner_id") @db.Uuid
+  planner     Planner @relation(fields: [plannerId], references: [id], onDelete: Restrict)
+  name        String  @db.VarChar(120)
+  nameKey     String  @map("name_key")
+  role        String  @default("") @db.VarChar(120)
+  description String  @default("") @db.VarChar(1200)
+  avatar      String?
+  version     Int     @default(1)
+  tasks       Task[]
+
+  @@unique([plannerId, id])
+  @@unique([plannerId, nameKey])
+  @@map("people")
+}
+
+model DailyCard {
+  plannerId String   @map("planner_id") @db.Uuid
+  planner   Planner  @relation(fields: [plannerId], references: [id], onDelete: Restrict)
+  date      DateTime @map("local_date") @db.Date
+  cardId    String   @map("card_id") @db.VarChar(8)
+
+  @@id([plannerId, date])
+  @@map("daily_cards")
+}
