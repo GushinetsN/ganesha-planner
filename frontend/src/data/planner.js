@@ -5,6 +5,7 @@
   let latest = 0;
   let activeRead = null;
   let appliedRead = 0;
+  let requiredTaskRead = 0;
   let dayTimer;
   let dayEndsAt = Infinity;
 
@@ -133,16 +134,35 @@
     return entry;
   }
 
-  async function confirmCreated(collection, id) {
-    const requiredRead = latest + 1;
+  async function readAfterWrite(requiredRead) {
     await refresh();
     while (appliedRead < requiredRead && activeRead) await activeRead;
-    if (appliedRead < requiredRead) {
+    return appliedRead >= requiredRead;
+  }
+
+  async function confirmCreated(collection, id) {
+    if (!await readAfterWrite(latest + 1)) {
       const problem = new Error('Запись сохранена. Обновите список, чтобы её увидеть.');
       problem.confirmedId = id;
       throw problem;
     }
     return storedRecord(collection, id);
+  }
+
+  async function reconcileDirectoryRemoval(collection, id) {
+    requiredTaskRead = latest + 1;
+    if (await readAfterWrite(requiredTaskRead)) return;
+
+    // Keep the confirmed removal visible while a new snapshot is unavailable.
+    const records = state.snapshot[collection].filter(record => record.id !== id);
+    const snapshot = { ...state.snapshot, [collection]: records };
+    publish({ ...state, snapshot, entries: present(snapshot) });
+  }
+
+  function ensureTaskVersions() {
+    if (appliedRead >= requiredTaskRead) return true;
+    if (!activeRead) void refresh();
+    return false;
   }
 
   async function writeRecord(collection, payload, original) {
@@ -161,9 +181,11 @@
       if (!original && entry && appliedRead !== readBeforeWrite && !storedRecord(collection, entry.id)) {
         return await confirmCreated(collection, entry.id);
       }
-      const current = applyRecord(collection, entry?.id ?? id, entry, Boolean(original));
-      if (!payload && collection !== 'tasks') void refresh();
-      return current;
+      if (!payload && collection !== 'tasks') {
+        await reconcileDirectoryRemoval(collection, id);
+        return null;
+      }
+      return applyRecord(collection, entry?.id ?? id, entry, Boolean(original));
     } catch (problem) {
       if ('current' in problem) {
         problem.current = applyRecord(collection, id, problem.current, true);
@@ -181,6 +203,7 @@
     refresh,
     writeRecord,
     confirmCreated,
+    ensureTaskVersions,
     chooseDailyCard,
     isCurrentDate,
   };

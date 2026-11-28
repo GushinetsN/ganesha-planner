@@ -383,7 +383,14 @@
       focus.focus({ preventScroll: true });
     }
 
+    function canChangeEntry(collection) {
+      if (collection !== 'tasks' || data.ensureTaskVersions()) return true;
+      notify('Обновляем список задач. После загрузки повторите действие.');
+      return false;
+    }
+
     function openEdit(collection, entry) {
+      if (!canChangeEntry(collection)) return;
       leaveDraft(() => {
         const form = makeForm(collection, entry);
         trackDraft(form, () => dialog.close());
@@ -392,6 +399,7 @@
     }
 
     function openRemoval(collection, entry) {
+      if (!canChangeEntry(collection)) return;
       leaveDraft(() => {
         const form = removalTemplate.content.firstElementChild.cloneNode(true);
         const cancel = form.querySelector('[data-entry-cancel]');

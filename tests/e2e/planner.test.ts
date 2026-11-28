@@ -721,6 +721,84 @@ test('task deletion clears linked views and directory deletion preserves the tim
 }, 30_000);
 
 
+for (const failedRead of [false, true]) {
+  test(failedRead ? 'confirmed person deletion keeps stale tasks read-only until the snapshot comes back'
+    : 'project deletion waits for the new task version before closing the dialog', async () => {
+    const { plannerId, project, person } = await seedLinks();
+    const task = await databaseClient.task.create({
+      data: { plannerId, title: 'Задача со связями', projectId: project.id, ownerId: person.id },
+    });
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, failedRead ? 'Люди' : 'Проекты');
+
+    const taskUrl = new URL('/api/tasks/' + task.id, server.url).href;
+    const changed = await page.request.patch(taskUrl, {
+      headers: { 'If-Match': '"1"' }, data: { description: 'Правка в другом профиле' },
+    });
+    expect(changed.status()).toBe(200);
+
+    const readStarted = Promise.withResolvers<void>();
+    const releaseRead = Promise.withResolvers<void>();
+    await page.route('**/api/planner', async route => {
+      readStarted.resolve();
+      await releaseRead.promise;
+      if (failedRead) await route.abort();
+      else await route.continue();
+    }, { times: 1 });
+
+    const action = failedRead ? 'Удалить человека' : 'Удалить проект';
+    await page.getByRole('button', { name: action, exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: new RegExp(action) });
+    const submit = confirm.getByRole('button', { name: 'Удалить', exact: true });
+    let deletes = 0;
+    page.on('request', request => { if (request.method() === 'DELETE') deletes++; });
+
+    try {
+      await submit.click();
+      await readStarted.promise;
+      expect(await confirm.isVisible()).toBe(true);
+      expect(await submit.isDisabled()).toBe(true);
+    } finally {
+      releaseRead.resolve();
+    }
+    await confirm.waitFor({ state: 'hidden' });
+    await page.getByText(failedRead ? 'Человек удалён' : 'Проект удалён', { exact: true }).waitFor();
+    await section(page, 'Задачи');
+    await page.locator('.tasks-list').getByText(task.title, { exact: true }).click();
+
+    if (failedRead) {
+      const retry = page.getByRole('button', { name: 'Повторить загрузку' });
+      await retry.waitFor();
+      const nextRead = Promise.withResolvers<void>();
+      await page.route('**/api/planner', async route => {
+        nextRead.resolve();
+        await route.abort();
+      }, { times: 1 });
+      await page.getByRole('button', { name: 'Редактировать задачу', exact: true }).click();
+      await nextRead.promise;
+      expect(await page.getByRole('dialog', { name: 'Редактировать задачу' }).isVisible()).toBe(false);
+      await retry.click();
+      await page.locator('#planner-load').waitFor({ state: 'hidden' });
+    }
+
+    const editor = await editTask(page);
+    expect(await editor.getByLabel('Проект', { exact: true }).inputValue()).toBe(failedRead ? project.id : '');
+    expect(await editor.getByLabel('Ответственный', { exact: true }).inputValue()).toBe(failedRead ? '' : person.id);
+    expect(await editor.getByLabel('Описание').inputValue()).toBe('Правка в другом профиле');
+    await editor.getByLabel('Название').fill('Задача после удаления связи');
+    const saved = page.waitForResponse(response => response.url() === taskUrl && response.request().method() === 'PATCH');
+    await editor.getByRole('button', { name: 'Сохранить' }).click();
+    expect((await saved).status()).toBe(200);
+    await editor.waitFor({ state: 'hidden' });
+    expect(deletes).toBe(1);
+    expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({
+      title: 'Задача после удаления связи', description: 'Правка в другом профиле', version: 4,
+      projectId: failedRead ? project.id : null, ownerId: failedRead ? null : person.id,
+    });
+  }, 30_000);
+}
+
 test('a live task form refreshes reference options without dropping a deleted choice or the draft', async () => {
   const { project, person } = await seedLinks('Первый проект', 'Первый человек');
   const first = await newPage();
