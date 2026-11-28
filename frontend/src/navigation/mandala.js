@@ -43,21 +43,23 @@
   const sectionTitle = document.querySelector('#section-title');
   const sectionTitleLabel = sectionTitle.querySelector('#section-title-label');
   const sectionBody = document.querySelector('#section-body');
-  const card = window.createPlannerTaskCard(planner, ganesha, editTask,
+  const data = window.plannerData;
+  const card = window.createPlannerTaskCard(planner, ganesha,
     (tag, task) => navigateSection('tasks', { tag, task: task.id }));
-  const calendar = window.createPlannerCalendar(sectionTitle, card.open, window.readPlannerEntries);
-  const creation = window.createPlannerEntryCard(planner, calendar.sectionData, (kind, entry) => {
-    if (kind === 'task') navigateSection('tasks', { task: entry.id });
-    else if (kind === 'project') navigateSection('projects', { project: entry.name });
-    else navigateSection('people', { person: entry.name });
-  });
+  const calendar = window.createPlannerCalendar(sectionTitle, card.open, data.entries);
+  const creation = window.createPlannerEntryCard(planner,
+    entry => navigateSection('tasks', { task: entry.id }));
+  const load = planner.querySelector('#planner-load');
+  const loadMessage = load.querySelector('#planner-load-message');
+  const retry = load.querySelector('#planner-retry');
   const flash = document.querySelector('.mandala-flash');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const buttons = [...mandala.querySelectorAll('.mandala-section')];
   const groups = [...mandala.querySelectorAll('.mandala-slot')];
   const slots = groups.map(group => Number(group.dataset.angle));
-  const inlineSections = { task: 'tasks', person: 'people', project: 'projects' };
-  let openNewEntry;
+  const newTask = mandala.querySelector('[data-create="task"]');
+  let currentSection;
+  let displayedEntries;
 
   let angle = 0;
   let frame = 0;
@@ -186,13 +188,10 @@
     sectionBody.replaceChildren();
     if (!mountSection && template) sectionBody.append(template.content.cloneNode(true));
     calendar.mount(sectionBody.querySelector('.calendar-grid'));
-    openNewEntry = mountSection?.(sectionBody, {
-      ...calendar.sectionData(), selection, navigate: navigateSection, editTask,
-      editEntry: creation.open, mountInlineEntry: creation.mountInline, leaveDraft: creation.leaveDraft,
-      confirmTaskRemoval: creation.confirmTaskRemoval,
-      confirmProjectRemoval: creation.confirmProjectRemoval,
-      confirmPersonRemoval: creation.confirmPersonRemoval,
-    })?.openNewEntry;
+    currentSection = mountSection?.(sectionBody, {
+      ...data.entries(), selection, navigate: navigateSection,
+      mountInlineEntry: creation.mountInline, leaveDraft: creation.leaveDraft,
+    });
     content.scrollTop = 0;
   }
 
@@ -208,22 +207,14 @@
     });
   }
 
-  function editTask(task) {
-    if (section.dataset.section === 'tasks') creation.open('task', task);
-    else navigateSection('tasks', { task: task.id }, () => creation.open('task', task));
-  }
-
   function activateButton(button) {
-    if (!button || planner.dataset.view !== 'menu') return;
-    const kind = button.dataset.create;
-    const target = inlineSections[kind];
-    if (target) {
-      if (section.dataset.section === target) {
+    if (!button || button.disabled || planner.dataset.view !== 'menu') return;
+    if (button === newTask) {
+      if (section.dataset.section === 'tasks') {
         setView('section');
-        openNewEntry?.();
-      } else navigateSection(target, {}, () => openNewEntry?.());
-    } else if (kind) creation.open(kind);
-    else navigateSection(button.dataset.section);
+        currentSection.openNewEntry();
+      } else navigateSection('tasks', {}, () => currentSection.openNewEntry());
+    } else navigateSection(button.dataset.section);
   }
 
   function closeMenu() {
@@ -235,6 +226,34 @@
   renderSection(firstSection);
   section.hidden = false;
   showAngle(angleForSection(angle, slotFor(firstSection), slots));
+
+  function syncData() {
+    const { snapshot, entries, loading, error } = data.state();
+    load.hidden = !loading && !error;
+    loadMessage.textContent = error || (loading ? 'Загружаем ежедневник…' : '');
+    retry.hidden = !error;
+    sectionBody.hidden = !snapshot;
+    newTask.disabled = !snapshot;
+
+    if (entries === displayedEntries) return;
+    displayedEntries = entries;
+    calendar.refresh();
+    currentSection?.refresh(entries);
+    card.refresh(entries.tasks);
+  }
+
+  data.subscribe(syncData);
+  retry.addEventListener('click', async () => {
+    await data.refresh();
+    if (load.hidden && document.activeElement === document.body) sectionTitle.focus();
+  });
+  window.addEventListener('focus', () => {
+    if (!document.hidden) data.refresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) data.refresh();
+  });
+  data.refresh();
 
   sectionBody.addEventListener('click', event => {
     const trigger = event.target.closest('[data-task]');

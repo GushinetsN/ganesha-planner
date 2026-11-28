@@ -1,0 +1,327 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { createApp } from '../../backend/src/app';
+import { createDatabase } from '../../backend/src/db/client';
+import { testDatabase } from '../../backend/tests/database';
+
+const database = testDatabase();
+const today = '2026-11-28';
+const date = '2026-11-29';
+const now = () => new Date('2026-11-27T18:00:00Z');
+const contexts: BrowserContext[] = [];
+let browser: Browser;
+let databaseClient: ReturnType<typeof createDatabase>;
+let server: ReturnType<typeof Bun.serve>;
+
+function startServer(port = 0) {
+  databaseClient = createDatabase(database.connectionString);
+  const app = createApp(databaseClient, now);
+  return Bun.serve({ hostname: '127.0.0.1', port, fetch: app.fetch });
+}
+
+beforeAll(async () => {
+  await database.migrate();
+  server = startServer();
+  browser = await chromium.launch();
+}, 30_000);
+
+beforeEach(async () => {
+  await databaseClient.task.deleteMany();
+});
+
+afterEach(async () => {
+  await Promise.all(contexts.splice(0).map(context => context.close()));
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await server?.stop(true);
+  await databaseClient?.$disconnect();
+  await database.close();
+});
+
+async function newPage(mobile = false) {
+  const context = await browser.newContext({
+    reducedMotion: 'reduce',
+    ...(mobile ? {
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+      timezoneId: 'America/Los_Angeles',
+    } : { timezoneId: 'Asia/Novosibirsk' }),
+  });
+  contexts.push(context);
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  return page;
+}
+
+async function openPlanner(page: Page, awaitSnapshot = true) {
+  expect((await page.goto(server.url.href))?.status()).toBe(200);
+  if (awaitSnapshot) await page.locator('#planner-load').waitFor({ state: 'hidden' });
+}
+
+async function section(page: Page, name: string) {
+  await page.locator('#ganesha').click();
+  await page.getByRole('button', { name, exact: true }).click();
+}
+
+async function openTaskForm(page: Page, title: string) {
+  await page.locator('#ganesha').click();
+  await page.locator('[data-create="task"]').click();
+  const form = page.getByRole('form', { name: 'Новая задача' });
+  await form.getByLabel('Название').fill(title);
+  await form.getByLabel('Дата', { exact: true }).fill(date);
+  await form.getByLabel('Время').fill('14:10');
+  return form;
+}
+
+async function selectDay(page: Page) {
+  await page.locator(`.calendar-day[data-day="${date}"]`).press('Enter');
+}
+
+async function returnToTab(page: Page) {
+  await page.bringToFront();
+  // Chromium emulates focus independently in each isolated headless context.
+  // Dispatch the same event a foreground window emits to exercise refresh deterministically.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+}
+
+test('initial API error can be retried and the snapshot ignores old browser data', async () => {
+  const page = await newPage();
+  await page.addInitScript(() => {
+    localStorage.setItem('ganesha.entry.v1:task:legacy',
+      JSON.stringify({ id: 'legacy', title: 'Старая задача', date: '2026-11-28' }));
+    localStorage.setItem('ganesha.entry.v1:project:legacy', JSON.stringify({ name: 'Старый проект' }));
+    localStorage.setItem('ganesha.entry.v1:person:legacy', JSON.stringify({ name: 'Старый человек' }));
+    localStorage.setItem('ganesha-planner.day-card', JSON.stringify({ date: '2026-11-28', id: 'card-001' }));
+  });
+  const loading = Promise.withResolvers<void>();
+  await page.route('**/api/planner', async route => {
+    await loading.promise;
+    await route.abort();
+  }, { times: 1 });
+
+  await openPlanner(page, false);
+  await page.getByText('Загружаем ежедневник…').waitFor();
+  loading.resolve();
+  await page.getByText('Не удалось связаться с сервером ежедневника.').waitFor();
+  await page.getByRole('button', { name: 'Повторить загрузку' }).click();
+  await page.locator('#planner-load').waitFor({ state: 'hidden' });
+
+  await page.locator(`.calendar-day[data-day="${today}"][aria-current="date"]`).waitFor();
+  await page.locator('.calendar-deck').waitFor();
+  expect(await page.locator('#preview-agenda [data-task]').count()).toBe(0);
+  await section(page, 'Задачи');
+  await page.getByText('В списке 0 задач').waitFor();
+  await section(page, 'Проекты');
+  await page.getByText('Проектов пока нет.').waitFor();
+  await section(page, 'Люди');
+  await page.getByText('В ежедневнике пока нет людей.').waitFor();
+}, 30_000);
+
+test('an already-open profile sees one timed task on return and after API restart', async () => {
+  const phone = await newPage(true);
+  const desktop = await newPage();
+  await Promise.all([openPlanner(phone), openPlanner(desktop)]);
+  expect(await desktop.locator('#preview-agenda [data-task]').count()).toBe(0);
+
+  const title = 'Задача с телефона';
+  const form = await openTaskForm(phone, title);
+  await form.getByRole('button', { name: 'Создать' }).click();
+  await form.waitFor({ state: 'hidden' });
+  await phone.getByRole('heading', { name: title }).waitFor();
+
+  const response = desktop.waitForResponse('**/api/planner');
+  await returnToTab(desktop);
+  expect((await response).status()).toBe(200);
+  await selectDay(desktop);
+  const agenda = desktop.locator('#preview-agenda [data-task]');
+  await agenda.getByText(title, { exact: true }).waitFor();
+  expect(await agenda.count()).toBe(1);
+  expect(await agenda.locator('time').innerText()).toBe('14:10');
+  await agenda.click();
+  await desktop.getByRole('dialog', { name: title }).waitFor();
+
+  const port = server.port;
+  await server.stop(true);
+  await databaseClient.$disconnect();
+  server = startServer(port);
+  const afterRestart = desktop.waitForResponse('**/api/planner');
+  await returnToTab(desktop);
+  expect((await afterRestart).status()).toBe(200);
+  const openCard = desktop.getByRole('dialog', { name: title });
+  expect(await openCard.isVisible()).toBe(true);
+  await databaseClient.task.updateMany({
+    where: { title, date: new Date(date) }, data: { description: 'Запись обновилась', version: 2 },
+  });
+  await returnToTab(desktop);
+  await openCard.getByText('Запись обновилась').waitFor();
+  expect(await desktop.locator(`.calendar-day[data-day="${date}"]`).getAttribute('aria-pressed')).toBe('true');
+  await desktop.reload();
+  await desktop.locator('#planner-load').waitFor({ state: 'hidden' });
+  await selectDay(desktop);
+  await desktop.locator('#preview-agenda').getByText(title, { exact: true }).waitFor();
+}, 30_000);
+
+test('a delayed GET cannot erase a task after its POST is acknowledged', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const captured = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/planner', async route => {
+    const old = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({ response: old, headers: { ...old.headers(), 'x-test-snapshot': 'delayed' } });
+  }, { times: 1 });
+
+  await returnToTab(page);
+  await captured.promise;
+  const title = 'Задача после старого снимка';
+  const form = await openTaskForm(page, title);
+  try {
+    await form.getByRole('button', { name: 'Создать' }).click();
+    await page.getByRole('heading', { name: title }).waitFor();
+    const delivered = page.waitForResponse(response => response.headers()['x-test-snapshot'] === 'delayed');
+    release.resolve();
+    expect((await delivered).status()).toBe(200);
+    await section(page, 'Календарь');
+    await selectDay(page);
+    await page.locator('#preview-agenda').getByText(title, { exact: true }).waitFor();
+  } finally {
+    release.resolve();
+  }
+}, 30_000);
+
+for (const receivedByServer of [false, true]) {
+  test(receivedByServer ? 'retry after a lost POST response reuses the UUID and existing row'
+    : 'retry after a disconnected POST keeps the draft and writes once', async () => {
+    const page = await newPage();
+    await openPlanner(page);
+    const title = receivedByServer ? 'Ответ потерялся' : 'До записи оборвалась сеть';
+    const form = await openTaskForm(page, title);
+    await form.getByLabel('Описание').fill('Текст черновика');
+    const submitted = Promise.withResolvers<Record<string, unknown>>();
+    await page.route('**/api/tasks', async route => {
+      const payload = route.request().postDataJSON();
+      if (receivedByServer) expect((await route.fetch()).status()).toBe(201);
+      await route.abort();
+      submitted.resolve(payload);
+    }, { times: 1 });
+
+    await form.getByRole('button', { name: 'Создать' }).click();
+    await form.getByRole('alert').waitFor();
+    expect(await form.getByLabel('Название').inputValue()).toBe(title);
+    expect(await form.getByLabel('Описание').inputValue()).toBe('Текст черновика');
+    expect(await form.getByLabel('Название').isEditable()).toBe(false);
+    expect(await form.getByLabel('Описание').isEditable()).toBe(false);
+    expect(await databaseClient.task.count({ where: { title } })).toBe(receivedByServer ? 1 : 0);
+
+    const retry = page.waitForRequest('**/api/tasks');
+    await form.getByRole('button', { name: 'Повторить сохранение' }).click();
+    expect((await retry).postDataJSON()).toEqual(await submitted.promise);
+    await form.waitFor({ state: 'hidden' });
+    await page.getByRole('heading', { name: title }).waitFor();
+    expect(await databaseClient.task.count({ where: { title } })).toBe(1);
+  }, 30_000);
+}
+
+
+test('refresh keeps current task filters, selection and an unsaved draft', async () => {
+  const planner = await databaseClient.planner.findFirstOrThrow();
+  const project = await databaseClient.project.create({ data: {
+    plannerId: planner.id, title: 'Проверка фильтра', nameKey: 'проверка фильтра',
+  } });
+  const owner = await databaseClient.person.create({ data: {
+    plannerId: planner.id, name: 'Мария', nameKey: 'мария',
+  } });
+  const saved = await databaseClient.task.create({ data: {
+    plannerId: planner.id, title: 'Контрольная задача', projectId: project.id, ownerId: owner.id,
+  } });
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  const search = page.getByRole('searchbox', { name: 'Название задачи или метка' });
+  await search.fill('Контрольная');
+  await page.getByText('Фильтры', { exact: true }).click();
+  const projectFilter = page.getByRole('combobox', { name: 'Проект', exact: true });
+  const ownerFilter = page.getByRole('combobox', { name: 'Ответственный', exact: true });
+  await projectFilter.selectOption(project.id);
+  await ownerFilter.selectOption(owner.id);
+  await page.locator('.tasks-new-button').click();
+  const draft = page.getByRole('form', { name: 'Новая задача' });
+  await draft.getByLabel('Название').fill('Незаконченный текст');
+
+  await databaseClient.task.update({ where: { id: saved.id }, data: {
+    title: 'Контрольная задача обновилась', version: 2,
+  } });
+  await databaseClient.task.create({ data: { plannerId: planner.id, title: 'Контрольная без связей' } });
+  await returnToTab(page);
+
+  await page.getByRole('heading', { name: 'Контрольная задача обновилась' }).waitFor();
+  expect(await page.getByText('В списке 1 задача', { exact: true }).isVisible()).toBe(true);
+  expect(await search.inputValue()).toBe('Контрольная');
+  expect(await page.locator('.records-filters select[name="project"]').inputValue()).toBe(project.id);
+  expect(await page.locator('.records-filters select[name="person"]').inputValue()).toBe(owner.id);
+  expect(await draft.getByLabel('Название').inputValue()).toBe('Незаконченный текст');
+}, 30_000);
+
+
+test('a validation rejection leaves task fields editable for a corrected submission', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const title = 'Исправлена дата';
+  const form = await openTaskForm(page, title);
+  await form.getByLabel('Дата', { exact: true }).fill('');
+  await form.getByRole('button', { name: 'Создать' }).click();
+  await form.getByText('Укажите дату, если задано время.').waitFor();
+  expect(await form.getByLabel('Название').isEditable()).toBe(true);
+  expect(await databaseClient.task.count({ where: { title } })).toBe(0);
+  await form.getByLabel('Дата', { exact: true }).fill(date);
+  await form.getByRole('button', { name: 'Создать' }).click();
+  await form.waitFor({ state: 'hidden' });
+  expect(await databaseClient.task.count({ where: { title } })).toBe(1);
+}, 30_000);
+
+
+test('a POST during refresh preserves the remote task in the missed snapshot', async () => {
+  const phone = await newPage(true);
+  const desktop = await newPage();
+  await Promise.all([openPlanner(phone), openPlanner(desktop)]);
+  const remoteTitle = 'Задача из первого профиля';
+  const localTitle = 'Задача из второго профиля';
+  const remoteForm = await openTaskForm(phone, remoteTitle);
+  await remoteForm.getByRole('button', { name: 'Создать' }).click();
+  await phone.getByRole('heading', { name: remoteTitle }).waitFor();
+
+  const captured = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await desktop.route('**/api/planner', async route => {
+    const snapshot = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({
+      response: snapshot,
+      headers: { ...snapshot.headers(), 'x-test-snapshot': 'delayed' },
+    });
+  }, { times: 1 });
+
+  try {
+    await returnToTab(desktop);
+    await captured.promise;
+    const localForm = await openTaskForm(desktop, localTitle);
+    await localForm.getByRole('button', { name: 'Создать' }).click();
+    await desktop.getByRole('heading', { name: localTitle }).waitFor();
+
+    const delayed = desktop.waitForResponse(response => response.headers()['x-test-snapshot'] === 'delayed');
+    release.resolve();
+    expect((await delayed).status()).toBe(200);
+    await section(desktop, 'Календарь');
+    await selectDay(desktop);
+    const agenda = desktop.locator('#preview-agenda');
+    await agenda.getByText(localTitle, { exact: true }).waitFor();
+    await agenda.getByText(remoteTitle, { exact: true }).waitFor();
+    expect(await agenda.locator('[data-task]').count()).toBe(2);
+  } finally {
+    release.resolve();
+  }
+}, 30_000);

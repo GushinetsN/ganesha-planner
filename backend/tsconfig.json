@@ -8,5 +8,5 @@
     "types": ["bun"],
     "noEmit": true
   },
-  "include": ["src", "tests", "prisma.config.ts"]
+  "include": ["src", "tests", "../tests/e2e", "prisma.config.ts"]
 }

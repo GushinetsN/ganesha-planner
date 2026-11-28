@@ -20,7 +20,7 @@
 
   window.plannerSections ??= {};
   window.plannerSections.tasks = (root, {
-    tasks, today, selection = {}, navigate, editTask, mountInlineEntry, leaveDraft, confirmTaskRemoval,
+    tasks, people, projects, today, selection = {}, navigate, mountInlineEntry, leaveDraft,
   }) => {
     root.innerHTML = `
       <div class="planner-tasks planner-records">
@@ -58,14 +58,6 @@
           <div class="records-core tasks-detail-body" hidden>
             <header class="records-card-heading">
               <h3 class="records-title tasks-detail-title" aria-live="polite"></h3>
-              <div class="planner-card-actions" role="group" aria-label="Действия с задачей">
-                <button class="planner-icon-action records-card-action tasks-edit-card" type="button" aria-label="Редактировать задачу" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
-                </button>
-                <button class="planner-icon-action records-card-action tasks-delete" type="button" aria-label="Удалить задачу" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
-                </button>
-              </div>
             </header>
             <div class="records-copy records-scroll">
               <p class="tasks-detail-meta"></p>
@@ -115,7 +107,6 @@
     const editor = root.querySelector('#tasks-entry');
     const editorPanel = editor.closest('.records-editor');
     const details = root.querySelector('.tasks-detail-body');
-    const edit = details.querySelector('.tasks-edit-card');
     const detailTitle = details.querySelector('.tasks-detail-title');
     const detailCopy = details.querySelector('.records-copy');
     const detailMeta = details.querySelector('.tasks-detail-meta');
@@ -128,31 +119,31 @@
     const noProject = related.querySelector('.tasks-no-project');
     let selectedTask = tasks.find(task => task.id === selection.task);
     let activeTag = selection.tag ?? '';
-    edit.addEventListener('click', () => editTask(selectedTask));
-    details.querySelector('.tasks-delete').addEventListener('click', () => {
-      const task = selectedTask;
-      confirmTaskRemoval(task, () => {
-        const row = list.querySelector('[aria-pressed="true"]')?.closest('li');
-        const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
-        const nextId = neighbor?.firstElementChild.dataset.taskId;
-        const scrollTop = scroll.scrollTop;
-        tasks = tasks.filter(entry => entry.id !== task.id);
-        selectedTask = tasks.find(entry => entry.id === nextId);
-        render();
-        scroll.scrollTop = scrollTop;
-        (list.querySelector('[aria-pressed="true"]') ?? query).focus();
-      });
-    });
-    ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.owner }));
-    projectLink.addEventListener('click', () => navigate('projects', { project: selectedTask.project }));
-    const openNewEntry = mountInlineEntry('task', {
+    ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.ownerId }));
+    projectLink.addEventListener('click', () => navigate('projects', { project: selectedTask.projectId }));
+    const openNewEntry = mountInlineEntry({
       panel, editor, trigger: newButton, onToggle: showDetails,
     });
 
-    function fillFilter(control, field, selected) {
-      const values = [...new Set(tasks.map(task => task[field]).filter(Boolean))].sort(collator.compare);
-      control.append(...values.map(value => new Option(value, value)));
-      control.value = values.includes(selected) ? selected : '';
+    function fillFilter(control, records, selected) {
+      const options = records.slice().sort((a, b) => collator.compare(a.name, b.name))
+        .map(entry => new Option(entry.name, entry.id));
+      control.replaceChildren(control.options[0], ...options);
+      control.value = records.some(entry => entry.id === selected) ? selected : '';
+    }
+
+    function refresh(entries) {
+      const selectedId = selectedTask?.id;
+      const scrollTop = scroll.scrollTop;
+      const detailsTop = detailCopy.scrollTop;
+      tasks = entries.tasks;
+      today = entries.today;
+      selectedTask = tasks.find(task => task.id === selectedId);
+      fillFilter(person, entries.people, person.value);
+      fillFilter(project, entries.projects, project.value);
+      render({ keepSelection: true });
+      scroll.scrollTop = scrollTop;
+      detailCopy.scrollTop = detailsTop;
     }
 
     function dateLabel(task) {
@@ -218,16 +209,16 @@
       return row;
     }
 
-    function render() {
+    function render({ keepSelection = false } = {}) {
       const queryText = normalize(query.value);
       const tagsOnly = queryText.startsWith('#');
       const search = tagsOnly ? tagKey(queryText) : queryText;
       const exactTag = tagKey(activeTag);
       const matches = tasks.filter(task => (!search || matchesSearch(task, search, tagsOnly)) &&
         (!exactTag || (task.tags ?? []).some(tag => tagKey(tag) === exactTag)) &&
-        (!person.value || task.owner === person.value) && (!project.value || task.project === project.value));
+        (!person.value || task.ownerId === person.value) && (!project.value || task.projectId === project.value));
       const entries = window.plannerSchedule(matches, today, view.value);
-      if (!entries.includes(selectedTask)) selectedTask = entries[0];
+      if (!entries.includes(selectedTask) && !(keepSelection && selectedTask)) selectedTask = entries[0];
       list.replaceChildren(...entries.map(taskRow));
       showDetails();
       const count = entries.length;
@@ -242,8 +233,8 @@
       scroll.scrollTop = 0;
     }
 
-    fillFilter(person, 'owner', selection.person);
-    fillFilter(project, 'project', selection.project);
+    fillFilter(person, people, selection.person);
+    fillFilter(project, projects, selection.project);
     form.addEventListener('submit', event => event.preventDefault());
     panel.addEventListener('click', event => {
       if (!filters.contains(event.target)) filters.open = false;
@@ -271,6 +262,6 @@
     render();
     const selectedRow = list.querySelector('[aria-pressed="true"]');
     if (selectedRow) scroll.scrollTop = selectedRow.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
-    return { openNewEntry };
+    return { openNewEntry, refresh };
   };
 })();

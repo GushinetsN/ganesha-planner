@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Мандала Ганеши — прототип ежедневника</title>
+  <title>Ежедневник Ганеши</title>
   <link rel="stylesheet" href="styles/style.css?v=day-card-space">
   <link rel="stylesheet" href="styles/calendar-deck.css?v=wide-day-card">
   <link rel="stylesheet" href="styles/section-people.css?v=right-entry">
@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="styles/section-tasks.css?v=stable-editor-2">
   <script src="src/navigation/ganesha-idle.js?v=head-lift" defer></script>
   <script src="src/calendar/calendar-weather.js?v=vertical-weather" defer></script>
+  <script src="src/data/planner.js" defer></script>
   <script src="src/records/planner-entries.js?v=entry-selection" defer></script>
   <script src="src/calendar/calendar.js?v=right-entry" defer></script>
   <script src="src/calendar/calendar-deck.js?v=story-review" defer></script>
@@ -48,22 +49,25 @@
             </button>
           </div>
         </header>
-        <div id="section-body"></div>
+        <div id="planner-load" class="planner-load">
+          <p id="planner-load-message" role="status">Загружаем ежедневник…</p>
+          <button type="button" class="planner-action" id="planner-retry" hidden>Повторить загрузку</button>
+        </div>
+        <div id="section-body" hidden></div>
       </article>
     </div>
     <aside class="calendar-note calendar-message" id="calendar-message" aria-label="Послание дня" hidden>
-      <div class="calendar-deck" role="group" aria-label="Колода «Сто образов дня»" aria-describedby="deck-draw-hint">
-        <button type="button" aria-label="Выбрать левую карту" aria-haspopup="dialog">
+      <div class="calendar-deck" role="group" aria-label="Колода «Сто образов дня»">
+        <button type="button" aria-label="Выбрать левую карту" disabled>
           <span class="deck-back" aria-hidden="true"></span>
         </button>
-        <button type="button" aria-label="Выбрать среднюю карту" aria-haspopup="dialog">
+        <button type="button" aria-label="Выбрать среднюю карту" disabled>
           <span class="deck-back" aria-hidden="true"></span>
         </button>
-        <button type="button" aria-label="Выбрать правую карту" aria-haspopup="dialog">
+        <button type="button" aria-label="Выбрать правую карту" disabled>
           <span class="deck-back" aria-hidden="true"></span>
         </button>
       </div>
-      <span class="deck-draw-hint" id="deck-draw-hint" role="tooltip">Прежде чем прочитать описание карты - посмотри на нее, почувствуй ответ на свой вопрос внутри себя</span>
       <button type="button" class="deck-daily-card" aria-label="Открыть карту дня" aria-haspopup="dialog" hidden>
         <img alt="">
       </button>
@@ -110,9 +114,6 @@
       <header class="task-card-heading">
         <h2 id="task-title"></h2>
         <div class="planner-card-actions" role="group" aria-label="Действия с карточкой задачи">
-          <button type="button" class="planner-icon-action records-card-action task-edit" aria-label="Редактировать задачу" aria-haspopup="dialog">
-            <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
-          </button>
           <button type="button" class="task-icon task-close" aria-label="Закрыть карточку" autofocus>
             <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
           </button>
@@ -135,14 +136,6 @@
         <div class="task-description"><dt>Описание</dt><dd id="task-description"></dd></div>
         <div class="task-labels"><dt>Метки</dt><dd><ul class="planner-tags" id="task-tags"></ul></dd></div>
       </dl>
-    </dialog>
-    <dialog class="task-card entry-card" id="entry-card" aria-labelledby="entry-title">
-      <header class="task-card-heading">
-        <h2 id="entry-title"></h2>
-        <button type="button" class="task-icon task-close" aria-label="Закрыть форму" data-entry-cancel>
-          <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
-        </button>
-      </header>
     </dialog>
     <dialog class="task-card entry-card" id="draft-discard" aria-labelledby="draft-discard-title" aria-describedby="draft-discard-description">
       <h2 id="draft-discard-title">Несохранённые изменения</h2>
@@ -174,33 +167,20 @@
           <span data-entry-name-label>Название</span>
           <input name="title" required maxlength="120">
         </label>
-        <fieldset class="entry-fields" data-entry-task-fields aria-label="Параметры задачи" hidden disabled>
+        <fieldset class="entry-fields" aria-label="Параметры задачи">
           <label>Дата <input name="date" type="date"></label>
           <label>Время <input name="time" type="time"></label>
           <label>Проект <select name="project"><option value="">Без проекта</option></select></label>
           <label>Ответственный <select name="owner"><option value="">Не назначен</option></select></label>
         </fieldset>
-        <fieldset class="entry-fields" data-entry-person-fields aria-label="Параметры человека" hidden disabled>
-          <label class="entry-wide">Роль <input name="role" maxlength="120"></label>
-        </fieldset>
         <label>Описание <textarea name="description" rows="3" maxlength="1200"></textarea></label>
-        <fieldset class="entry-fields" data-entry-tags hidden disabled>
+        <fieldset class="entry-fields">
           <label class="entry-wide">Метки через запятую <input name="tags" maxlength="150"></label>
         </fieldset>
         <p class="entry-error" role="alert" hidden></p>
         <div class="entry-actions">
           <button class="planner-action" type="button" data-entry-cancel>Отмена</button>
           <button class="planner-action planner-action--primary" type="submit">Создать</button>
-        </div>
-      </form>
-    </template>
-    <template id="entry-removal-template">
-      <form class="entry-form">
-        <p class="entry-note"></p>
-        <p class="entry-error" role="alert" hidden></p>
-        <div class="entry-actions">
-          <button class="planner-action" type="button" data-entry-cancel>Отмена</button>
-          <button class="planner-action planner-action--danger" type="submit">Удалить</button>
         </div>
       </form>
     </template>
@@ -221,23 +201,17 @@
             <button type="button" class="mandala-section" data-section="people" aria-label="Люди">
               <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>
             </button>
-            <button type="button" class="mandala-section" data-create="person" aria-label="Создать" aria-description="Новый человек">
-              <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#create"/></svg>
-            </button>
           </div>
           <div class="mandala-slot" data-angle="180">
             <button type="button" class="mandala-section" data-section="projects" aria-label="Проекты">
               <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>
-            </button>
-            <button type="button" class="mandala-section" data-create="project" aria-label="Создать" aria-description="Новый проект">
-              <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#create"/></svg>
             </button>
           </div>
           <div class="mandala-slot" data-angle="270">
             <button type="button" class="mandala-section" data-section="tasks" aria-label="Задачи">
               <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>
             </button>
-            <button type="button" class="mandala-section" data-create="task" aria-label="Создать" aria-description="Новая задача">
+            <button type="button" class="mandala-section" data-create="task" aria-label="Создать" disabled aria-description="Новая задача">
               <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#create"/></svg>
             </button>
           </div>

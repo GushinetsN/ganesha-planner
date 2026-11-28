@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { serveStatic } from 'hono/bun';
+import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from './db/generated/client';
 import { readPlanner } from './modules/planner/snapshot';
 import { taskRoutes } from './modules/planner/tasks';
@@ -18,6 +20,10 @@ export function createApp(db: PrismaClient, now = () => new Date()) {
       error: { code: 'planner_unavailable', message: 'Сервер не смог обработать запрос ежедневника.' },
     }, 500);
   });
+
+  const frontend = serveStatic({ root: fileURLToPath(new URL('../../frontend/', import.meta.url)) });
+  app.get('/', frontend);
+  for (const assets of ['/src/*', '/styles/*', '/assets/*']) app.get(assets, frontend);
 
   return app;
 }

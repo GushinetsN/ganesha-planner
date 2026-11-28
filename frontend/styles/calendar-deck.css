@@ -27,6 +27,7 @@
   background: none;
   cursor: pointer;
 }
+.calendar-deck > button:disabled { cursor: default; }
 .calendar-deck > button + button { margin-inline-start: calc(var(--deck-slot-height) * -.25); }
 
 .deck-back {
@@ -70,36 +71,8 @@
 .calendar-deck button:first-child { --card-tilt: -15deg; --card-offset: 4px; }
 .calendar-deck button:nth-child(2) { --card-tilt: 10deg; --card-offset: -6px; }
 .calendar-deck button:last-child { --card-tilt: -5deg; --card-offset: 9px; }
-.calendar-deck button:is(:hover, :focus-visible) > .deck-back { transform: translateY(calc(var(--card-offset) - 5px)); }
+.calendar-deck button:enabled:is(:hover, :focus-visible) > .deck-back { transform: translateY(calc(var(--card-offset) - 5px)); }
 .calendar-deck button:focus-visible { z-index: 1; outline-offset: 0; }
-
-.deck-draw-hint {
-  position: absolute;
-  z-index: 1;
-  inset: auto auto calc(100% + 4px) 50%;
-  translate: -50% 0;
-  inline-size: min(290px, 100vw - 32px);
-  padding: 10px 13px;
-  border-radius: 8px;
-  background: #294941;
-  color: #fff8e6;
-  box-shadow: 0 2px 7px #3f382955;
-  font-size: .85rem;
-  line-height: 1.4;
-  text-align: center;
-  visibility: hidden;
-  pointer-events: none;
-}
-@media (hover: hover) {
-  .calendar-deck:has(button:hover) + .deck-draw-hint {
-    visibility: visible;
-    transition: visibility 0s 350ms;
-  }
-}
-.calendar-deck:has(button:focus-visible) + .deck-draw-hint {
-  visibility: visible;
-  transition: none;
-}
 
 .deck-daily-card {
   display: block;
@@ -282,16 +255,6 @@
 }
 
 @media (width <= 640px) {
-  .deck-draw-hint { inset-inline-start: 0; translate: none; }
-  .calendar-message:has(.deck-daily-card:not([hidden])) { translate: 0 -15px; }
-}
-
-@media (width >= 1000px) and (height >= 500px) {
-  .calendar-message:has(.deck-daily-card:not([hidden])) {
-    --deck-lift: clamp(25px, 5svh, 42px);
-    max-height: none;
-    overflow: visible;
-  }
   .deck-daily-card { inline-size: min(200px, 20vw, 23svh); }
   .deck-dialog {
     --deck-card-width: min(560px, 100vw - 24px, (100svh - 24px) * 2 / 3);
@@ -299,6 +262,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .calendar-deck button:is(:hover, :focus-visible) > .deck-back { transform: translateY(var(--card-offset)); }
+  .calendar-deck button:enabled:is(:hover, :focus-visible) > .deck-back { transform: translateY(var(--card-offset)); }
   .deck-viewer[data-revealed="true"][data-flip="true"] > .deck-turn, .deck-description { animation: none; }
 }

@@ -37,75 +37,11 @@
     return Array.from({ length: 42 }, (_, index) => shiftDay(first, index - before));
   }
 
-  const show = 'Зимний показ';
-  const lesson = 'Открытый урок';
-  const demo = [
-    { id: 'book-hall', date: '2026-11-04', time: '11:00', short: 'Бронь зала', title: 'Подтвердить бронь зала', project: lesson, owner: 'Татьяна' },
-    { id: 'poster', date: '2026-11-07', time: '15:00', short: 'Афиша', title: 'Обсудить макет афиши', project: lesson, owner: 'Лидия' },
-    { id: 'costume-requests', date: '2026-11-10', time: '14:00', short: 'Костюмы', title: 'Собрать заявки на костюмы', project: show, owner: 'Лидия' },
-    { id: 'rehearsal', date: '2026-11-14', time: '12:00', short: 'Репетиция', title: 'Провести общую репетицию', project: show, owner: 'Татьяна' },
-    { id: 'rehearsal-plan', date: '2026-11-17', time: '10:30', short: 'План репетиций', title: 'Обсудить план репетиций с командой', project: show, owner: 'Татьяна' },
-    { id: 'check-schedule', date: '2026-11-20', time: '11:00', short: 'Расписание', title: 'Сверить расписание', project: show, owner: 'Татьяна' },
-    { id: 'collect-music', date: '2026-11-20', time: '15:30', short: 'Музыка', title: 'Собрать музыку', project: show, owner: 'Софья' },
-    {
-      id: 'dress-rehearsal', date: '2026-11-21', time: '12:00', short: 'Прогон', title: 'Генеральный прогон',
-      project: show, owner: 'Татьяна', tags: ['Репетиция', 'Сцена'],
-      description: 'Пройти программу показа целиком. Проверить выходы, смену музыки и готовность реквизита.',
-    },
-    { id: 'costume-fitting', date: '2026-11-26', time: '17:00', short: 'Примерка', title: 'Примерить костюмы для показа', project: show, owner: 'Лидия' },
-    { id: 'open-class', date: '2026-11-28', time: '13:00', short: 'Открытый урок', title: 'Провести открытый урок', project: lesson, owner: 'Софья' },
-    { id: 'costume-checklist', title: 'Проверить список костюмов', project: show, owner: 'Лидия' },
-  ];
-  const tasksFor = (key, tasks = demo) => tasks.filter(task => task.date === key);
-  const taskById = (id, tasks = demo) => tasks.find(task => task.id === id);
-
-  const demoOwners = new Set(demo.map(task => task.owner));
-  const demoProjects = new Set(demo.map(task => task.project));
-
-  function mergeTasks(base = demo, saved, {
-    people = [], projects = [], deletedDemoProjects = [], deletedDemoPeople = [], deletedTasks = [],
-  } = {}) {
-    const renames = entries => new Map(entries.filter(entry => entry.demoName)
-      .map(entry => [entry.demoName, entry.name]));
-    const owners = renames(people);
-    const projectNames = renames(projects);
-    for (const name of deletedDemoPeople) owners.set(name, '');
-    for (const name of deletedDemoProjects) projectNames.set(name, '');
-    const byId = new Map(base.map(task => {
-      const owner = owners.get(task.owner) ?? task.owner;
-      const project = projectNames.get(task.project) ?? task.project;
-      return [task.id, owner === task.owner && project === task.project ? task : { ...task, owner, project }];
-    }));
-    for (const task of saved) {
-      if (!task.id.startsWith('scroll-demo-') || byId.has(task.id)) byId.set(task.id, task);
-    }
-    for (const id of deletedTasks) byId.delete(id);
-    return [...byId.values()];
-  }
-
-  function createScrollDemo(today) {
-    const samples = [
-      ['09:00', 'Подготовить зал', 'Лидия'],
-      ['09:30', 'Проверить микрофоны', 'Софья'],
-      ['10:00', 'Разложить реквизит', 'Лидия'],
-      ['10:30', 'Согласовать выходы', 'Татьяна'],
-      ['11:15', 'Проверить свет на сцене', 'Софья'],
-      ['11:40', 'Раздать сценарий', 'Татьяна'],
-      ['13:15', 'Уточнить порядок номеров', 'Татьяна'],
-      ['14:20', 'Проверить костюмы', 'Лидия'],
-      ['16:00', 'Подготовить запись прогона', 'Софья'],
-      ['17:10', 'Собрать замечания команды', 'Татьяна'],
-    ];
-    const dates = [[dayKey(today), 6], [dayKey(shiftDay(today, 1)), 10]];
-    const extra = dates.flatMap(([date, count]) => samples.slice(0, Math.max(0, count - tasksFor(date).length))
-      .map(([time, title, owner], index) => ({
-        id: `scroll-demo-${date}-${index}`, date, time, title, short: title, project: show, owner,
-      })));
-    return [...demo, ...extra];
-  }
+  const tasksFor = (key, tasks) => tasks.filter(task => task.date === key);
+  const taskById = (id, tasks) => tasks.find(task => task.id === id);
 
   if (typeof module === 'object') {
-    module.exports = { dayKey, localDay, monthDays, monthStart, tasksFor, taskById, taskCountLabel, seasonFor, createScrollDemo, mergeTasks, plannerSchedule };
+    module.exports = { dayKey, localDay, monthDays, monthStart, tasksFor, taskById, taskCountLabel, seasonFor, plannerSchedule };
     return;
   }
   window.plannerSchedule = plannerSchedule;
@@ -173,22 +109,48 @@
     const previewWeekday = document.querySelector('#preview-weekday');
     const previewAgenda = document.querySelector('#preview-agenda');
     const previewEmpty = document.querySelector('#preview-empty');
-    const scrollDemo = new URLSearchParams(location.search).get('demo') === 'scroll';
 
     let today = localDay();
+    let hasDate = false;
     let availableTasks = [];
     let month = monthStart(today);
     let cursor = dayKey(today);
     let grid = null;
-    let pinned = scrollDemo ? dayKey(shiftDay(today, 1)) : '';
+    let pinned = '';
     let shown = '';
 
     const dayButton = key => grid.querySelector('[data-day="' + key + '"]');
 
-    const tasksForView = entries => mergeTasks(scrollDemo ? createScrollDemo(today) : demo, entries.tasks, entries);
-
     function refreshTasks() {
-      availableTasks = tasksForView(readEntries());
+      const entries = readEntries();
+      availableTasks = entries.tasks;
+      if (!entries.today) return;
+      today = new Date(entries.today);
+      if (!hasDate) {
+        hasDate = true;
+        month = monthStart(today);
+        cursor = dayKey(today);
+      }
+    }
+
+    function updateVisibility() {
+      const visible = Boolean(grid && hasDate);
+      jump.hidden = !visible;
+      titleLabel.hidden = visible;
+      controls.hidden = message.hidden = !visible;
+    }
+
+    function refresh() {
+      const active = document.activeElement;
+      const focusedDay = grid?.contains(active) ? active.dataset.day : undefined;
+      const scrollTop = preview.scrollTop;
+      refreshTasks();
+      updateVisibility();
+      if (!grid) return;
+      shown = '';
+      renderMonth();
+      preview.scrollTop = scrollTop;
+      if (focusedDay) dayButton(focusedDay)?.focus({ preventScroll: true });
     }
 
     function renderAgenda(list, key, empty) {
@@ -219,7 +181,7 @@
     function updatePreview() {
       const todayKey = dayKey(today);
       const key = pinned || todayKey;
-      preview.hidden = !grid;
+      preview.hidden = !grid || !hasDate;
       if (preview.hidden || key === shown) return;
       shown = key;
       const date = new Date(key);
@@ -334,12 +296,7 @@
       const button = event.target.closest('button');
       if (!grid || !button) return;
       if (button.dataset.month) startMonth(monthStart(month, Number(button.dataset.month)));
-      else {
-        today = localDay();
-        refreshTasks();
-        shown = '';
-        startMonth(today);
-      }
+      else startMonth(today);
     });
 
     function taskOpeningPoint(event, button) {
@@ -360,15 +317,13 @@
     previewAgenda.addEventListener('click', openDayTask);
 
     function openSectionTask(button, event) {
-      const task = taskById(button.dataset.task, sectionData().tasks);
+      const task = taskById(button.dataset.task, readEntries().tasks);
       if (task) openTask(task, button, button.dataset.taskBack ?? 'К списку задач', taskOpeningPoint(event, button));
     }
 
     function mount(table) {
       grid = table;
-      jump.hidden = !grid;
-      titleLabel.hidden = Boolean(grid);
-      controls.hidden = message.hidden = !grid;
+      updateVisibility();
       if (!grid) {
         delete sheet.dataset.season;
         weather.setSeason('');
@@ -377,9 +332,7 @@
         return;
       }
 
-      refreshTasks();
-      shown = '';
-      renderMonth();
+      refresh();
       bindMandalaReveal(grid.tBodies[0]);
       grid.addEventListener('click', event => {
         const button = event.target.closest('[data-day], [data-task-day]');
@@ -413,21 +366,6 @@
       weather.setSeason(menu || !grid ? '' : sheet.dataset.season);
     }
 
-    function sectionData() {
-      const entries = readEntries();
-      const tasks = tasksForView(entries);
-      const people = new Map(entries.people.map(person => [person.name, person]));
-      const projects = new Map(entries.projects.map(project => [project.name, project]));
-      for (const task of tasks) {
-        if (task.owner && !people.has(task.owner)) {
-          people.set(task.owner, { name: task.owner, demoName: demoOwners.has(task.owner) ? task.owner : undefined });
-        }
-        if (task.project && !projects.has(task.project)) {
-          projects.set(task.project, { name: task.project, demoName: demoProjects.has(task.project) ? task.project : undefined });
-        }
-      }
-      return { tasks, people: [...people.values()], projects: [...projects.values()], today: dayKey(localDay()) };
-    }
-    return { mount, openSectionTask, setInert, sectionData, isOpen: () => jumpDialog.open };
+    return { mount, refresh, openSectionTask, setInert, isOpen: () => jumpDialog.open };
   };
 })();

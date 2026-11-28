@@ -63,7 +63,7 @@
 
   window.plannerSections ??= {};
   window.plannerSections.projects = (root, {
-    tasks, projects = [], today, selection, navigate, editEntry, mountInlineEntry, leaveDraft, confirmProjectRemoval,
+    tasks, projects, today, selection = {}, navigate, leaveDraft,
   }) => {
     root.innerHTML = `
       <div class="planner-projects planner-records">
@@ -82,24 +82,10 @@
             <div class="records-core projects-detail-body" hidden>
               <header class="records-card-heading">
                 <h3 class="records-title" id="projects-details-title" aria-live="polite"></h3>
-                <div class="planner-card-actions" role="group" aria-label="Действия с проектом">
-                  <button class="planner-icon-action records-card-action projects-edit" type="button" aria-label="Редактировать проект" aria-haspopup="dialog">
-                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
-                  </button>
-                  <button class="planner-icon-action records-card-action projects-delete" type="button" aria-label="Удалить проект" aria-haspopup="dialog">
-                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
-                  </button>
-                </div>
               </header>
               <div class="records-copy records-scroll">
                 <p class="projects-description records-description" hidden></p>
               </div>
-            </div>
-            <div class="records-actions">
-              <button class="planner-action planner-action--primary section-create projects-create" type="button" aria-controls="projects-entry" aria-description="Новый проект">
-                <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-create"/></svg>
-                Создать
-              </button>
             </div>
         </section>
         <aside class="records-related" aria-label="Связи проекта" hidden>
@@ -124,21 +110,10 @@
                 <ul class="projects-task-list records-scroll"></ul>
               </section>
         </aside>
-        <section class="records-editor" aria-labelledby="projects-entry-title" hidden>
-          <h3 id="projects-entry-title">Новый проект</h3>
-          <div class="records-scroll" id="projects-entry"></div>
-        </section>
       </div>`;
 
-    const projectEntries = new Map(projects.map(entry => [entry.name, entry]));
-    const byProject = new Map(projects.map(({ name }) => [name, []]));
-    for (const task of tasks) {
-      if (!task.project) continue;
-      if (!byProject.has(task.project)) byProject.set(task.project, []);
-      byProject.get(task.project).push(task);
-    }
-
-    const names = [...byProject.keys()].sort(collator.compare);
+    let directory;
+    let byProject;
     const form = root.querySelector('.projects-controls');
     const query = form.elements.namedItem('query');
     const period = form.elements.namedItem('period');
@@ -149,107 +124,97 @@
     const detailTitle = details.querySelector('#projects-details-title');
     const detailBody = details.querySelector('.projects-detail-body');
     const description = details.querySelector('.projects-description');
-    const actions = details.querySelector('.records-actions');
-    const edit = detailBody.querySelector('.projects-edit');
-    const remove = detailBody.querySelector('.projects-delete');
     const related = root.querySelector('.records-related');
-    const editor = root.querySelector('#projects-entry');
-    const editorPanel = editor.closest('.records-editor');
     const people = related.querySelector('.projects-people');
     const noPeople = related.querySelector('.projects-no-people');
     const teamLink = related.querySelector('.projects-team-link');
     const agendaStatus = related.querySelector('.projects-agenda-status');
     const taskList = related.querySelector('.projects-task-list');
     const all = related.querySelector('.projects-all');
-    let preferred = byProject.has(selection?.project) ? selection.project : names[0];
+    let preferred = selection.project;
     let activeProject;
-    edit.addEventListener('click', () => {
-      editEntry('project', projectEntries.get(activeProject) ?? { name: activeProject });
-    });
-    remove.addEventListener('click', () => {
-      confirmProjectRemoval(activeProject, () => navigate('projects'));
-    });
-    const openNewEntry = mountInlineEntry('project', {
-      panel: root.querySelector('.planner-projects'),
-      editor,
-      trigger: actions.querySelector('[aria-controls="projects-entry"]'),
-      onToggle: showDetails,
-    });
-
-    function showDetails() {
-      const creating = !editorPanel.hidden;
-      detailBody.hidden = !activeProject;
-      detailBody.inert = creating;
-      related.hidden = creating || !activeProject;
-    }
 
     function renderAgenda() {
-      const entries = window.plannerSchedule(byProject.get(activeProject), today, period.value);
+      const entries = window.plannerSchedule(byProject.get(activeProject) ?? [], today, period.value);
       taskList.replaceChildren(...entries.map(task => listItem(taskButton(task, today))));
       taskList.scrollTop = 0;
       const emptyMessage = period.value ? periods[period.value][1] : 'В проекте пока нет задач.';
       agendaStatus.textContent = entries.length ? '' : emptyMessage;
     }
 
-    function showProject(project) {
-      const hasProject = Boolean(project);
-      activeProject = project;
-      detailTitle.textContent = project ?? '';
-      description.textContent = projectEntries.get(project)?.description ?? '';
-      description.hidden = !description.textContent;
-      showDetails();
-      period.disabled = !hasProject;
-      if (!hasProject) return;
+    function showProject(id) {
+      activeProject = id;
+      const project = directory.get(id);
+      detailBody.hidden = related.hidden = !project;
+      period.disabled = !project;
+      if (!project) return;
 
-      const tasks = byProject.get(project);
+      detailTitle.textContent = project.name;
+      description.textContent = project.description;
+      description.hidden = !project.description;
 
-      const owners = [...new Set(tasks.map(task => task.owner).filter(Boolean))].sort(collator.compare);
-      noPeople.hidden = Boolean(owners.length);
-      teamLink.hidden = people.hidden = !owners.length;
-      people.replaceChildren(...owners.map(person => {
-        const link = button('records-link', person);
-        link.append(direction.cloneNode(true));
-        link.addEventListener('click', () => navigate('people', { person }));
-        return listItem(link);
-      }));
+      const owners = new Map(byProject.get(id).filter(task => task.ownerId && task.owner)
+        .map(task => [task.ownerId, task.owner]));
+      noPeople.hidden = Boolean(owners.size);
+      teamLink.hidden = people.hidden = !owners.size;
+      people.replaceChildren(...[...owners].sort((a, b) => collator.compare(a[1], b[1]))
+        .map(([person, name]) => {
+          const link = button('records-link', name);
+          link.append(direction.cloneNode(true));
+          link.addEventListener('click', () => navigate('people', { person }));
+          return listItem(link);
+        }));
       people.scrollTop = 0;
       renderAgenda();
     }
 
-    function renderProjects() {
+    function renderProjects({ keepSelection = false } = {}) {
       const search = normalize(query.value);
-      const matches = names.filter(project => !search || normalize(project).includes(search));
-      const project = matches.includes(preferred) ? preferred : matches[0];
-      list.replaceChildren(...matches.map(name => {
+      const matches = [...directory.values()].filter(project => normalize(project.name).includes(search));
+      const selected = matches.some(project => project.id === preferred) || (keepSelection && directory.has(preferred))
+        ? preferred : matches[0]?.id;
+      list.replaceChildren(...matches.map(({ id, name }) => {
         const choice = button('projects-choice', name);
         const indicator = icon('direction');
         indicator.classList.add('projects-current');
         choice.prepend(icon('pavilion'));
         choice.append(indicator);
         choice.setAttribute('aria-controls', details.id);
-        choice.setAttribute('aria-pressed', String(name === project));
+        choice.setAttribute('aria-pressed', String(id === selected));
         choice.addEventListener('click', () => leaveDraft(() => {
           choice.focus({ preventScroll: true });
-          preferred = name;
-          if (name === activeProject) return;
+          preferred = id;
+          if (id === activeProject) return;
           list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
           choice.setAttribute('aria-pressed', 'true');
-          showProject(name);
+          showProject(id);
         }));
         return listItem(choice);
       }));
       const count = matches.length;
       result.classList.toggle('sr-only', count > 0);
       result.textContent = count ? `В списке ${count} ${projectForms[plural.select(count)]}`
-        : names.length ? 'По этому запросу проектов нет.' : 'Проектов пока нет.';
-      if (activeProject !== project) showProject(project);
+        : directory.size ? 'По этому запросу проектов нет.' : 'Проектов пока нет.';
+      showProject(selected);
+    }
+
+    function refresh(entries) {
+      const top = taskList.scrollTop;
+      today = entries.today;
+      directory = new Map(entries.projects.slice().sort((a, b) => collator.compare(a.name, b.name))
+        .map(project => [project.id, project]));
+      byProject = new Map(entries.projects.map(project => [project.id, []]));
+      for (const task of entries.tasks) byProject.get(task.projectId)?.push(task);
+      query.hidden = period.hidden = !directory.size;
+      preferred = activeProject ?? preferred;
+      renderProjects({ keepSelection: true });
+      taskList.scrollTop = top;
     }
 
     function updateReset() {
       reset.hidden = !(query.value || period.value);
     }
 
-    query.hidden = period.hidden = !names.length;
     period.append(...Object.entries(periods).map(([key, [label]]) => new Option(label, key)));
     all.addEventListener('click', () => navigate('tasks', { project: activeProject }));
     teamLink.addEventListener('click', () => navigate('people', { project: activeProject }));
@@ -269,8 +234,8 @@
       if (activeProject) renderAgenda();
       updateReset();
     });
-    renderProjects();
+    refresh({ tasks, projects, today });
     updateReset();
-    return { openNewEntry };
+    return { refresh };
   };
 })();

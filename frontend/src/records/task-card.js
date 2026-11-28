@@ -35,10 +35,9 @@
     list.closest('.task-labels').hidden = !list.children.length;
   };
 
-  window.createPlannerTaskCard = (planner, ganesha, onEdit, onTag) => {
+  window.createPlannerTaskCard = (planner, ganesha, onTag) => {
     const dialog = planner.querySelector('#task-card');
     const closeButton = dialog.querySelector('.task-close');
-    const editButton = dialog.querySelector('.task-edit');
     const title = dialog.querySelector('#task-title');
     const time = dialog.querySelector('time');
     const undated = dialog.querySelector('.task-undated');
@@ -47,6 +46,7 @@
     const description = dialog.querySelector('#task-description');
     const tags = dialog.querySelector('#task-tags');
     let source;
+    let sourceArea;
     let openingPoint;
     let activeTask;
     let backdropPressed = false;
@@ -74,12 +74,8 @@
       dialog.style.setProperty('--task-bottom', Math.max(edge, viewport.clientHeight - bottom) + 'px');
     }
 
-    function open(task, trigger, back, point) {
+    function showTask(task) {
       activeTask = task;
-      source = trigger;
-      openingPoint = point;
-      dialog.toggleAttribute('data-near-pointer', Boolean(point));
-      closeButton.setAttribute('aria-description', back);
       title.textContent = task.title;
       time.hidden = !task.date;
       undated.hidden = Boolean(task.date);
@@ -97,18 +93,35 @@
         dialog.close();
         onTag(tag, task);
       });
+    }
+
+    function open(task, trigger, back, point) {
+      source = trigger;
+      sourceArea = trigger.closest('#preview-agenda, #section-body');
+      openingPoint = point;
+      dialog.toggleAttribute('data-near-pointer', Boolean(point));
+      closeButton.setAttribute('aria-description', back);
+      showTask(task);
       dialog.showModal();
       position();
       dialog.scrollTop = 0;
     }
 
+    function refresh(tasks) {
+      if (!dialog.open) return;
+      const task = tasks.find(entry => entry.id === activeTask.id);
+      if (!task) {
+        dialog.close();
+        return;
+      }
+      if (source && !source.isConnected) {
+        const buttons = sourceArea?.querySelectorAll('button[data-task]') ?? [];
+        source = [...buttons].find(button => button.dataset.task === task.id);
+      }
+      showTask(task);
+    }
+
     closeButton.addEventListener('click', () => dialog.close());
-    editButton.addEventListener('click', () => {
-      const task = activeTask;
-      source = undefined;
-      dialog.close();
-      onEdit(task);
-    });
     dialog.addEventListener('pointerdown', event => {
       backdropPressed = isBackdrop(event);
     });
@@ -118,13 +131,13 @@
     });
     dialog.addEventListener('close', () => {
       source?.focus({ preventScroll: true });
-      source = openingPoint = activeTask = undefined;
+      source = sourceArea = openingPoint = activeTask = undefined;
       backdropPressed = false;
     });
     window.addEventListener('resize', () => {
       if (dialog.open) requestAnimationFrame(() => { if (dialog.open) position(); });
     });
 
-    return { open, isOpen: () => dialog.open };
+    return { open, refresh, isOpen: () => dialog.open };
   };
 })();

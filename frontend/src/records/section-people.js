@@ -1,16 +1,10 @@
 (() => {
-  const demoRoles = new Map([
-    ['Татьяна', 'Расписание репетиций'],
-    ['Софья', 'Музыка для прогона'],
-    ['Лидия', 'Костюмы и реквизит'],
-  ]);
   const compare = new Intl.Collator('ru').compare;
   const normalize = text => text.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
   const shortDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', timeZone: 'UTC' });
   const longDate = new Intl.DateTimeFormat('ru', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
   });
-  const uniqueNames = values => [...new Set(values.filter(Boolean))].sort(compare);
   const direction = document.querySelector('#agenda-arrow').content.firstElementChild;
 
   function element(tag, className, text) {
@@ -66,18 +60,12 @@
 
   window.plannerSections ??= {};
   window.plannerSections.people = (root, {
-    tasks, people = [], projects = [], today, selection = {}, navigate, editEntry, mountInlineEntry, leaveDraft, confirmPersonRemoval,
+    tasks, people, projects, today, selection = {}, navigate, leaveDraft,
   }) => {
-    const avatars = window.plannerPersonAvatars;
-    const assigned = new Map(people.map(({ name }) => [name, []]));
-    const peopleEntries = new Map(people.map(entry => [entry.name, entry]));
-    for (const task of tasks) {
-      if (!task.owner) continue;
-      if (!assigned.has(task.owner)) assigned.set(task.owner, []);
-      assigned.get(task.owner).push(task);
-    }
-    const names = [...assigned.keys()].sort(compare);
-    const projectNames = uniqueNames([...projects.map(project => project.name), ...tasks.map(task => task.project)]);
+    let directory;
+    let assigned;
+    let projectDirectory;
+    let selected = selection.person;
 
     root.innerHTML = `
       <div class="planner-tasks people-view planner-records">
@@ -97,25 +85,11 @@
             <div class="people-portrait" aria-hidden="true" hidden><img alt=""></div>
             <header class="records-card-heading">
               <h3 class="records-title people-name" aria-live="polite"></h3>
-              <div class="planner-card-actions" role="group" aria-label="Действия с человеком">
-                <button class="planner-icon-action records-card-action people-edit" type="button" aria-label="Редактировать человека" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
-                </button>
-                <button class="planner-icon-action records-card-action people-delete" type="button" aria-label="Удалить человека" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
-                </button>
-              </div>
             </header>
             <div class="records-copy records-scroll">
               <p class="people-role" hidden></p>
               <p class="people-description records-description" hidden></p>
             </div>
-          </div>
-          <div class="records-actions">
-            <button class="planner-action planner-action--primary section-create" type="button" aria-controls="people-entry" aria-description="Новый человек">
-              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-create"/></svg>
-              Создать
-            </button>
           </div>
         </section>
         <aside class="records-related" aria-label="Связи человека" hidden>
@@ -130,23 +104,7 @@
             <ul class="tasks-list records-scroll people-related-tasks"></ul>
           </section>
         </aside>
-        <section class="records-editor" aria-labelledby="people-entry-title" hidden>
-          <h3 id="people-entry-title">Новый человек</h3>
-          <div class="records-scroll" id="people-entry"></div>
-        </section>
-      </div>
-      <dialog class="task-card entry-card people-avatar-dialog" aria-labelledby="people-avatar-title">
-        <header class="task-card-heading">
-          <h2 id="people-avatar-title">Выбрать аватар</h2>
-          <form method="dialog">
-            <button type="submit" class="task-icon task-close" aria-label="Закрыть выбор аватара">
-              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
-            </button>
-          </form>
-        </header>
-        <div class="people-avatar-gallery"></div>
-        <button class="planner-action people-avatar-initials" type="button">Инициалы</button>
-      </dialog>`;
+      </div>`;
 
     const form = root.querySelector('form');
     const query = form.elements.namedItem('query');
@@ -159,9 +117,6 @@
     const nameTitle = profile.querySelector('.people-name');
     const roleText = profile.querySelector('.people-role');
     const description = profile.querySelector('.people-description');
-    const edit = profile.querySelector('.people-edit');
-    const editor = root.querySelector('#people-entry');
-    const editorPanel = editor.closest('.records-editor');
     const related = root.querySelector('.records-related');
     const links = related.querySelector('.people-projects');
     const rows = related.querySelector('.people-related-tasks');
@@ -169,129 +124,58 @@
     const noTasks = related.querySelector('.people-no-tasks');
     const portrait = root.querySelector('.people-portrait');
     const portraitImage = portrait.firstElementChild;
-    const avatarDialog = root.querySelector('.people-avatar-dialog');
-    const gallery = avatarDialog.querySelector('.people-avatar-gallery');
-    const initialsOption = avatarDialog.querySelector('.people-avatar-initials');
-    let selected = assigned.has(selection.person) ? selection.person : undefined;
-    edit.addEventListener('click', () => {
-      const name = selected;
-      const person = { ...peopleEntries.get(name), name, role: roleFor(name) };
-      editEntry('person', person, form => addAvatarEditor(form, name));
-    });
-    profile.querySelector('.people-delete').addEventListener('click', () => {
-      confirmPersonRemoval(selected, () => navigate('people'));
-    });
-    const openNewEntry = mountInlineEntry('person', {
-      panel: root.querySelector('.people-view'),
-      editor,
-      trigger: root.querySelector('[aria-controls="people-entry"]'),
-      onToggle: showDetails,
-    });
-
-    function roleFor(name) {
-      return peopleEntries.get(name)?.role ?? demoRoles.get(name);
-    }
-
     function showPortrait(avatar) {
       if (avatar) portraitImage.src = avatarSource(avatar);
       else portraitImage.removeAttribute('src');
       portrait.hidden = !avatar;
     }
 
-    function chooseAvatar(name, current, onPick) {
-      function apply(avatar) {
-        onPick(avatar);
-        avatarDialog.close();
-      }
-
-      gallery.replaceChildren(...Object.entries(avatars.labels).map(([avatar, label]) => {
-        const option = element('button', 'people-avatar-option');
-        option.type = 'button';
-        option.setAttribute('aria-pressed', String(avatar === current));
-        option.append(avatarBadge(name, avatar), element('span', '', label));
-        option.addEventListener('click', () => apply(avatar));
-        return option;
-      }));
-      initialsOption.setAttribute('aria-pressed', String(current === ''));
-      initialsOption.onclick = () => apply('');
-      avatarDialog.showModal();
-      (gallery.querySelector('[aria-pressed="true"]') || initialsOption).focus();
-    }
-
-    function addAvatarEditor(form, name) {
-      const label = form.querySelector('[data-entry-name-label]').closest('label');
-      const row = element('div', 'people-edit-name');
-      const field = element('input');
-      field.type = 'hidden';
-      field.name = 'avatar';
-      const initialAvatar = avatars.read(name);
-      field.value = initialAvatar;
-      field.disabled = true;
-
-      const trigger = element('button', 'planner-icon-action people-avatar-trigger');
-      trigger.type = 'button';
-      trigger.setAttribute('aria-label', 'Выбрать аватар');
-      trigger.setAttribute('aria-haspopup', 'dialog');
-      function updatePreview() {
-        trigger.replaceChildren(avatarBadge(name, field.value));
-        trigger.setAttribute('aria-description', avatars.labels[field.value] ?? 'Инициалы');
-      }
-      trigger.addEventListener('click', () => chooseAvatar(name, field.value, avatar => {
-        field.value = avatar;
-        field.disabled = avatar === initialAvatar;
-        field.dispatchEvent(new Event('change', { bubbles: true }));
-        updatePreview();
-      }));
-      updatePreview();
-      label.before(row);
-      row.append(label, trigger, field);
-    }
-
     function showDetails() {
-      const creating = !editorPanel.hidden;
-      profile.hidden = !selected;
-      profile.inert = creating;
-      related.hidden = creating || !selected;
-      showPortrait(profile.hidden ? '' : avatars.read(selected));
-      if (profile.hidden) return;
+      const person = directory.get(selected);
+      profile.hidden = related.hidden = !person;
+      showPortrait(person?.avatar);
+      if (!person) return;
 
-      const role = roleFor(selected);
       const personTasks = assigned.get(selected);
-      const personProjects = uniqueNames(personTasks.map(task => task.project));
-      nameTitle.textContent = selected;
-      roleText.textContent = role ?? '';
-      roleText.hidden = !role;
-      description.textContent = peopleEntries.get(selected)?.description ?? '';
-      description.hidden = !description.textContent;
-      links.replaceChildren(...personProjects.map(name => {
-        const { row, button } = buttonRow(name, 'records-link');
-        button.addEventListener('click', () => navigate('projects', { project: name }));
+      const projectIds = [...new Set(personTasks.map(task => task.projectId).filter(Boolean))];
+      const personProjects = projectIds.map(id => projectDirectory.get(id))
+        .sort((a, b) => compare(a.name, b.name));
+      nameTitle.textContent = person.name;
+      roleText.textContent = person.role;
+      roleText.hidden = !person.role;
+      description.textContent = person.description;
+      description.hidden = !person.description;
+      links.replaceChildren(...personProjects.map(entry => {
+        const { row, button } = buttonRow(entry.name, 'records-link');
+        button.addEventListener('click', () => navigate('projects', { project: entry.id }));
         return row;
       }));
       links.scrollTop = 0;
       noProjects.hidden = Boolean(personProjects.length);
-      const visibleTasks = project.value ? personTasks.filter(task => task.project === project.value) : personTasks;
+      const visibleTasks = project.value ? personTasks.filter(task => task.projectId === project.value) : personTasks;
       rows.replaceChildren(...window.plannerSchedule(visibleTasks, today).map(task => taskRow(task, today)));
       rows.scrollTop = 0;
       noTasks.hidden = Boolean(visibleTasks.length);
     }
 
-    function render() {
+    function render({ keepSelection = false } = {}) {
       const search = normalize(query.value);
-      const matches = names.filter(name => normalize(name).includes(search) &&
-        (!project.value || assigned.get(name).some(task => task.project === project.value)));
-      if (!matches.includes(selected)) selected = matches[0];
-      list.replaceChildren(...matches.map(name => {
-        const { row, button } = buttonRow(name, 'tasks-row people-name-row');
-        button.prepend(avatarBadge(name, avatars.read(name)));
+      const matches = [...directory.values()].filter(person => normalize(person.name).includes(search) &&
+        (!project.value || assigned.get(person.id).some(task => task.projectId === project.value)));
+      if (!matches.some(person => person.id === selected) && !(keepSelection && directory.has(selected))) {
+        selected = matches[0]?.id;
+      }
+      list.replaceChildren(...matches.map(person => {
+        const { row, button } = buttonRow(person.name, 'tasks-row people-name-row');
+        button.prepend(avatarBadge(person.name, person.avatar));
         button.setAttribute('aria-controls', 'people-details');
-        button.setAttribute('aria-pressed', String(name === selected));
+        button.setAttribute('aria-pressed', String(person.id === selected));
         button.addEventListener('click', () => leaveDraft(() => {
           button.focus({ preventScroll: true });
-          if (name === selected) return;
+          if (person.id === selected) return;
           list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
           button.setAttribute('aria-pressed', 'true');
-          selected = name;
+          selected = person.id;
           showDetails();
         }));
         return row;
@@ -305,8 +189,25 @@
       showDetails();
     }
 
-    project.append(...projectNames.map(name => new Option(name, name)));
-    project.value = projectNames.includes(selection.project) ? selection.project : '';
+    function refresh(entries, projectId = project.value) {
+      const listTop = listScroll.scrollTop;
+      const taskTop = rows.scrollTop;
+      today = entries.today;
+      directory = new Map(entries.people.slice().sort((a, b) => compare(a.name, b.name))
+        .map(person => [person.id, person]));
+      projectDirectory = new Map(entries.projects.slice().sort((a, b) => compare(a.name, b.name))
+        .map(entry => [entry.id, entry]));
+      assigned = new Map(entries.people.map(person => [person.id, []]));
+      for (const task of entries.tasks) assigned.get(task.ownerId)?.push(task);
+
+      project.replaceChildren(project.options[0], ...[...projectDirectory.values()]
+        .map(entry => new Option(entry.name, entry.id)));
+      project.value = projectDirectory.has(projectId) ? projectId : '';
+      render({ keepSelection: true });
+      listScroll.scrollTop = listTop;
+      rows.scrollTop = taskTop;
+    }
+
     form.addEventListener('submit', event => event.preventDefault());
     query.addEventListener('input', render);
     project.addEventListener('change', render);
@@ -315,9 +216,9 @@
       query.focus({ preventScroll: true });
       render();
     });
-    render();
+    refresh({ tasks, people, projects, today }, selection.project ?? '');
     const selectedRow = list.querySelector('[aria-pressed="true"]');
     if (selectedRow) listScroll.scrollTop = selectedRow.getBoundingClientRect().top - listScroll.getBoundingClientRect().top;
-    return { openNewEntry };
+    return { refresh };
   };
 })();
