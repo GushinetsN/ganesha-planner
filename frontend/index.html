@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ежедневник Ганеши</title>
   <link rel="stylesheet" href="styles/style.css?v=day-card-space">
-  <link rel="stylesheet" href="styles/calendar-deck.css?v=wide-day-card">
+  <link rel="stylesheet" href="styles/calendar-deck.css?v=day-card-layout">
   <link rel="stylesheet" href="styles/section-people.css?v=right-entry">
   <link rel="stylesheet" href="styles/section-projects.css?v=heading-scale">
   <link rel="stylesheet" href="styles/section-tasks.css?v=stable-editor-2">
@@ -58,7 +58,7 @@
       </article>
     </div>
     <aside class="calendar-note calendar-message" id="calendar-message" aria-label="Послание дня" hidden>
-      <div class="calendar-deck" role="group" aria-label="Колода «Сто образов дня»">
+      <div class="calendar-deck" role="group" aria-label="Колода «Сто образов дня»" aria-describedby="deck-draw-hint">
         <button type="button" aria-label="Выбрать левую карту" aria-haspopup="dialog" disabled>
           <span class="deck-back" aria-hidden="true"></span>
         </button>
@@ -69,6 +69,7 @@
           <span class="deck-back" aria-hidden="true"></span>
         </button>
       </div>
+      <span class="deck-draw-hint" id="deck-draw-hint" role="tooltip">Прежде чем прочитать описание карты - посмотри на нее, почувствуй ответ на свой вопрос внутри себя</span>
       <button type="button" class="deck-daily-card" aria-label="Открыть карту дня" aria-haspopup="dialog" hidden>
         <img alt="">
       </button>

@@ -74,6 +74,36 @@
 .calendar-deck button:enabled:is(:hover, :focus-visible) > .deck-back { transform: translateY(calc(var(--card-offset) - 5px)); }
 .calendar-deck button:focus-visible { z-index: 1; outline-offset: 0; }
 
+.deck-draw-hint {
+  position: absolute;
+  z-index: 1;
+  inset: auto auto calc(100% + 4px) 50%;
+  translate: -50% 0;
+  inline-size: min(290px, 100vw - 32px);
+  padding: 10px 13px;
+  border-radius: 8px;
+  background: #294941;
+  color: #fff8e6;
+  box-shadow: 0 2px 7px #3f382955;
+  font-size: .85rem;
+  line-height: 1.4;
+  text-align: center;
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .calendar-deck:has(button:enabled:hover) + .deck-draw-hint {
+    visibility: visible;
+    transition: visibility 0s 350ms;
+  }
+}
+.calendar-deck:has(button:enabled:focus-visible) + .deck-draw-hint {
+  visibility: visible;
+  transition: none;
+}
+
+.calendar-message:has(#deck-status:not([hidden])) .deck-draw-hint { display: none; }
+
 .deck-daily-card {
   display: block;
   inline-size: calc(var(--deck-slot-height) * .88);
@@ -255,6 +285,20 @@
 }
 
 @media (width <= 640px) {
+  .deck-draw-hint { inset-inline-start: 0; translate: none; }
+  .calendar-message:has(.deck-daily-card:not([hidden])) { translate: 0 -15px; }
+}
+
+@media (width <= 640px) and (height >= 720px), (width >= 1000px) and (height >= 720px) {
+  .deck-draw-hint { inset-block: calc(100% + 4px) auto; }
+}
+
+@media (width >= 1000px) and (height >= 500px) {
+  .calendar-message:has(.deck-daily-card:not([hidden])) {
+    --deck-lift: clamp(25px, 5svh, 42px);
+    max-height: none;
+    overflow: visible;
+  }
   .deck-daily-card { inline-size: min(200px, 20vw, 23svh); }
   .deck-dialog {
     --deck-card-width: min(560px, 100vw - 24px, (100svh - 24px) * 2 / 3);

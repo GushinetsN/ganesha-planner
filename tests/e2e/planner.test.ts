@@ -1223,6 +1223,57 @@ async function chooseCard(page: Page, side: 'левую' | 'среднюю' | '�
   return await result.json() as { date: string; cardId: string };
 }
 
+test('the deck explains how to draw with keyboard or mouse and sizes the card for each screen', async () => {
+  const desktop = await newPage();
+  const phone = await newPage(true);
+  await desktop.setViewportSize({ width: 1440, height: 900 });
+  await phone.setViewportSize({ width: 430, height: 932 });
+  await openPlanner(desktop);
+
+  const deck = desktop.getByRole('group', { name: 'Колода «Сто образов дня»' });
+  expect(await deck.getAttribute('aria-describedby')).toBe('deck-draw-hint');
+  const hint = desktop.locator('#deck-draw-hint');
+  const middle = pickCard(desktop, 'среднюю');
+  await hint.waitFor({ state: 'hidden' });
+  await middle.hover();
+  await hint.waitFor();
+  expect(await hint.innerText()).toContain('почувствуй ответ на свой вопрос внутри себя');
+  await desktop.mouse.move(0, 0);
+  await hint.waitFor({ state: 'hidden' });
+
+  await pickCard(desktop, 'левую').focus();
+  await desktop.keyboard.press('Tab');
+  expect(await middle.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  await hint.waitFor();
+
+  const release = Promise.withResolvers<void>();
+  await desktop.route('**/api/daily-card', async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await desktop.keyboard.press('Enter');
+    await desktop.getByText('Открываем карту…', { exact: true }).waitFor();
+    expect(await hint.isVisible()).toBe(false);
+  } finally {
+    release.resolve();
+  }
+
+  await desktop.getByRole('dialog', { name: 'Метафорическая карта' }).waitFor();
+  await openPlanner(phone);
+  await phone.getByRole('button', { name: /Открыть карту дня/ }).tap();
+
+  for (const [page, thumbnailWidth, dialogWidth] of [[desktop, 200, 560], [phone, 68.64, 384]] as const) {
+    const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+    await dialog.waitFor();
+    expect((await dialog.boundingBox())?.width).toBe(dialogWidth);
+    await page.getByRole('button', { name: 'Закрыть карту' }).click();
+    const thumbnail = page.getByRole('button', { name: /Открыть карту дня/ });
+    expect(await thumbnail.evaluate(button => parseFloat(getComputedStyle(button).inlineSize)))
+      .toBeCloseTo(thumbnailWidth, 1);
+  }
+}, 30_000);
+
 test('different picks in two profiles open one saved illustration and story', async () => {
   const phone = await newPage(true);
   const desktop = await newPage();
