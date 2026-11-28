@@ -46,7 +46,7 @@
   const description = document.querySelector('#deck-description');
   const title = document.querySelector('#deck-card-title');
   const story = document.querySelector('#deck-card-story');
-  const artworkRoot = new URL('metaphor-cards/', document.baseURI);
+  const artworkRoot = new URL('assets/metaphor-cards/', document.baseURI);
 
   let storage;
   try {

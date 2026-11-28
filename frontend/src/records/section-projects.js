@@ -25,7 +25,7 @@
     const use = document.createElementNS(namespace, 'use');
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('viewBox', '0 0 40 40');
-    use.setAttribute('href', `planner-icons.svg?v=clear-icons#${name}`);
+    use.setAttribute('href', `assets/planner-icons.svg?v=clear-icons#${name}`);
     svg.append(use);
     return svg;
   }
@@ -84,10 +84,10 @@
                 <h3 class="records-title" id="projects-details-title" aria-live="polite"></h3>
                 <div class="planner-card-actions" role="group" aria-label="Действия с проектом">
                   <button class="planner-icon-action records-card-action projects-edit" type="button" aria-label="Редактировать проект" aria-haspopup="dialog">
-                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-edit"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
                   </button>
                   <button class="planner-icon-action records-card-action projects-delete" type="button" aria-label="Удалить проект" aria-haspopup="dialog">
-                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-delete"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
                   </button>
                 </div>
               </header>
@@ -97,7 +97,7 @@
             </div>
             <div class="records-actions">
               <button class="planner-action planner-action--primary section-create projects-create" type="button" aria-controls="projects-entry" aria-description="Новый проект">
-                <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-create"/></svg>
+                <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-create"/></svg>
                 Создать
               </button>
             </div>
@@ -105,9 +105,9 @@
         <aside class="records-related" aria-label="Связи проекта" hidden>
               <section class="records-relation" aria-labelledby="projects-team-title">
                 <header class="projects-subheading">
-                  <h4 id="projects-team-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#people"/></svg>Люди</h4>
+                  <h4 id="projects-team-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h4>
                   <button class="planner-icon-action projects-team-link" type="button" aria-label="Открыть команду проекта">
-                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#direction"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"/></svg>
                   </button>
                 </header>
                 <ul class="projects-people records-scroll records-links" aria-label="Ответственные по задачам"></ul>
@@ -115,9 +115,9 @@
               </section>
               <section class="records-relation" aria-labelledby="projects-agenda-title">
                 <header class="projects-subheading">
-                  <h4 id="projects-agenda-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h4>
+                  <h4 id="projects-agenda-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h4>
                   <button class="planner-icon-action projects-all" type="button" aria-label="Все задачи проекта">
-                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#direction"></use></svg>
+                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"></use></svg>
                   </button>
                 </header>
                 <p class="projects-message projects-agenda-status" role="status"></p>

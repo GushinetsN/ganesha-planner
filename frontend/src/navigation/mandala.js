@@ -76,7 +76,7 @@
     const next = (previous + 1 + Math.floor(Math.random() * 4)) % 5;
     controlOrnaments.set(button, next);
     button.style.setProperty('--control-ornament',
-      'url("control-rosette.svg?v=dots#ornament-' + (next + 1) + '")');
+      'url("assets/control-rosette.svg?v=dots#ornament-' + (next + 1) + '")');
   }
 
   planner.addEventListener('pointerenter', event => {

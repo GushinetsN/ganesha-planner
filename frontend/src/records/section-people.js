@@ -30,7 +30,7 @@
   }
 
   function avatarSource(avatar) {
-    return 'people-avatar-' + avatar + '-soft.png';
+    return 'assets/people-avatar-' + avatar + '-soft.png';
   }
 
   function avatarBadge(name, avatar) {
@@ -99,10 +99,10 @@
               <h3 class="records-title people-name" aria-live="polite"></h3>
               <div class="planner-card-actions" role="group" aria-label="Действия с человеком">
                 <button class="planner-icon-action records-card-action people-edit" type="button" aria-label="Редактировать человека" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-edit"/></svg>
+                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
                 </button>
                 <button class="planner-icon-action records-card-action people-delete" type="button" aria-label="Удалить человека" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-delete"/></svg>
+                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
                 </button>
               </div>
             </header>
@@ -113,19 +113,19 @@
           </div>
           <div class="records-actions">
             <button class="planner-action planner-action--primary section-create" type="button" aria-controls="people-entry" aria-description="Новый человек">
-              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-create"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-create"/></svg>
               Создать
             </button>
           </div>
         </section>
         <aside class="records-related" aria-label="Связи человека" hidden>
           <section class="records-relation" aria-labelledby="people-related-projects">
-            <h4 id="people-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h4>
+            <h4 id="people-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h4>
             <p class="records-empty people-no-projects">Пока нет проектов.</p>
             <ul class="records-scroll records-links people-projects"></ul>
           </section>
           <section class="records-relation" aria-labelledby="people-related-tasks">
-            <h4 id="people-related-tasks"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h4>
+            <h4 id="people-related-tasks"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h4>
             <p class="records-empty people-no-tasks">Пока нет задач.</p>
             <ul class="tasks-list records-scroll people-related-tasks"></ul>
           </section>
@@ -140,7 +140,7 @@
           <h2 id="people-avatar-title">Выбрать аватар</h2>
           <form method="dialog">
             <button type="submit" class="task-icon task-close" aria-label="Закрыть выбор аватара">
-              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#close"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
             </button>
           </form>
         </header>

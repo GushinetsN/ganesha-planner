@@ -47,7 +47,7 @@
             <p class="task-active-filters" hidden></p>
             <button type="button" class="planner-tag task-clear-tag" hidden>
               <span></span>
-              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#close"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
             </button>
           </div>
           <div class="tasks-scroll records-scroll" role="region" aria-label="Список задач" tabindex="0">
@@ -60,10 +60,10 @@
               <h3 class="records-title tasks-detail-title" aria-live="polite"></h3>
               <div class="planner-card-actions" role="group" aria-label="Действия с задачей">
                 <button class="planner-icon-action records-card-action tasks-edit-card" type="button" aria-label="Редактировать задачу" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-edit"/></svg>
+                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
                 </button>
                 <button class="planner-icon-action records-card-action tasks-delete" type="button" aria-label="Удалить задачу" aria-haspopup="dialog">
-                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-delete"/></svg>
+                  <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
                 </button>
               </div>
             </header>
@@ -75,19 +75,19 @@
           </div>
           <div class="records-actions">
             <button class="planner-action planner-action--primary section-create tasks-new-button" type="button" aria-controls="tasks-entry" aria-description="Новая задача">
-              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=card-actions#record-create"/></svg>
+              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-create"/></svg>
               Создать
             </button>
           </div>
         </section>
         <aside class="records-related" aria-label="Связи задачи" hidden>
           <section class="records-relation" aria-labelledby="task-related-people">
-            <h4 id="task-related-people"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#people"/></svg>Люди</h4>
+            <h4 id="task-related-people"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h4>
             <p class="records-empty tasks-no-owner">Ответственный не назначен.</p>
             <ul class="records-scroll records-links"><li><button type="button" class="records-link tasks-owner-link"></button></li></ul>
           </section>
           <section class="records-relation" aria-labelledby="task-related-projects">
-            <h4 id="task-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h4>
+            <h4 id="task-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h4>
             <p class="records-empty tasks-no-project">Проект не указан.</p>
             <ul class="records-scroll records-links"><li><button type="button" class="records-link tasks-project-link"></button></li></ul>
           </section>

@@ -36,7 +36,7 @@
   block-size: 100%;
   border: 1px solid #a48961;
   border-radius: inherit;
-  background: url("calendar-medallion.svg") center / 55% auto no-repeat,
+  background: url("../assets/calendar-medallion.svg") center / 55% auto no-repeat,
     var(--grain),
     radial-gradient(ellipse at 30% 24%, #faf4df, #e6ebd4 59%, #d2ddc4 100%);
   box-shadow: 0 2px 4px #6657392a;

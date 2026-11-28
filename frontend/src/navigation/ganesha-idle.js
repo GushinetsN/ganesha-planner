@@ -336,7 +336,7 @@
     return image;
   }
 
-  Promise.all([figure.decode(), loadArt('ganesha-underpainting.png'), loadArt('ganesha-expressions.png')])
+  Promise.all([figure.decode(), loadArt('assets/ganesha-underpainting.png'), loadArt('assets/ganesha-expressions.png')])
     .then(([, plate, atlas]) => {
       layers = createLayers(plate, atlas);
       render(0);
