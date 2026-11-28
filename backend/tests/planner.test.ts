@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { plannerSnapshotSchema } from '@ganesha-planner/contracts';
+import { apiErrorSchema, plannerSnapshotSchema, taskSchema } from '@ganesha-planner/contracts';
 import { createApp } from '../src/app';
 import { createDatabase } from '../src/db/client';
 import { testDatabase } from './database';
@@ -92,4 +92,96 @@ test('GET returns only the selected planner records and local-day card', async (
     id: task.id, version: 1, title: 'Репетиция', description: '',
     date: '2026-11-28', time: '14:10', tags: [], projectId: project.id, ownerId: person.id,
   }]);
+});
+
+
+function postTask(body: Record<string, unknown>) {
+  return fetch(new URL('/api/tasks', api.url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+test('POST saves title-only and dated tasks and GET returns their exact fields', async () => {
+  const planner = await api.db.planner.findFirstOrThrow({
+    where: { timeZone: 'Asia/Novosibirsk' },
+  });
+  const project = await api.db.project.create({ data: {
+    plannerId: planner.id, title: 'Локальный проект', nameKey: 'локальный проект',
+  } });
+  const person = await api.db.person.create({ data: {
+    plannerId: planner.id, name: 'Локальный человек', nameKey: 'локальный человек',
+  } });
+  const basic = await postTask({ requestId: crypto.randomUUID(), title: 'Только название' });
+  expect(basic.status).toBe(201);
+  const a = taskSchema.parse(await basic.json());
+
+  const fields = {
+    title: 'Забрать документы', date: '2026-12-02', time: '09:05',
+    description: 'Принести паспорт', tags: ['офис', 'важно'],
+    projectId: project.id, ownerId: person.id,
+  };
+  const dated = await postTask({ requestId: crypto.randomUUID(), ...fields });
+  expect(dated.status).toBe(201);
+  const b = taskSchema.parse(await dated.json());
+
+  const snapshot = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(snapshot.tasks.find(task => task.id === a.id)).toEqual({
+    id: a.id, version: 1, title: 'Только название', date: null, time: null,
+    description: '', tags: [], projectId: null, ownerId: null,
+  });
+  expect(snapshot.tasks.find(task => task.id === b.id)).toEqual({ ...fields, id: b.id, version: 1 });
+});
+
+test('POST rejects invalid fields and both links from another planner without inserting a task', async () => {
+  const foreignPlanner = await api.db.planner.create({ data: {
+    id: crypto.randomUUID(), timeZone: 'UTC',
+  } });
+  const project = await api.db.project.create({ data: {
+    plannerId: foreignPlanner.id, title: 'Другой проект', nameKey: 'другой проект',
+  } });
+  const owner = await api.db.person.create({ data: {
+    plannerId: foreignPlanner.id, name: 'Другой человек', nameKey: 'другой человек',
+  } });
+
+  const before = await api.db.task.count();
+  for (const fields of [
+    { title: '  ' }, { title: 'а'.repeat(121) }, { date: '2026-02-30' },
+    { time: '10:00' }, { date: '2026-11-28', time: '24:00' },
+    { description: 'а'.repeat(1201) }, { tags: ['а'.repeat(151)] },
+    { projectId: project.id }, { ownerId: owner.id },
+  ]) {
+    const response = await postTask({ requestId: crypto.randomUUID(), title: 'Ошибка', ...fields });
+    expect(response.status).toBe(422);
+    expect(apiErrorSchema.safeParse(await response.json()).success).toBe(true);
+  }
+  expect(await api.db.task.count()).toBe(before);
+});
+
+test('repeating a confirmed POST returns the same task and rejects a changed payload', async () => {
+  const body = { requestId: crypto.randomUUID(), title: 'Последовательный повтор' };
+  const first = await postTask(body);
+  expect(first.status).toBe(201);
+  const saved = taskSchema.parse(await first.json());
+
+  const retry = await postTask(body);
+  expect(retry.status).toBe(200);
+  expect(taskSchema.parse(await retry.json())).toEqual(saved);
+
+  const changed = await postTask({ ...body, title: 'Другое название' });
+  expect(changed.status).toBe(409);
+  expect(await api.db.task.count({ where: { title: body.title } })).toBe(1);
+  expect(await api.db.task.count({ where: { title: 'Другое название' } })).toBe(0);
+});
+
+test('two concurrent POST requests with one UUID insert exactly one row', async () => {
+  const body = { requestId: crypto.randomUUID(), title: 'Одновременный повтор' };
+  const responses = await Promise.all([postTask(body), postTask(body)]);
+  expect(responses.map(response => response.status).sort()).toEqual([200, 201]);
+
+  const tasks = await Promise.all(responses.map(async response => taskSchema.parse(await response.json())));
+  expect(tasks[0]).toEqual(tasks[1]);
+  expect(await api.db.task.findMany({ where: { title: body.title }, select: { id: true } }))
+    .toEqual([{ id: tasks[0].id }]);
 });

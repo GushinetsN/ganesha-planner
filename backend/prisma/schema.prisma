@@ -34,6 +34,10 @@ model Task {
   owner       Person?   @relation(fields: [plannerId, ownerId], references: [plannerId, id], onDelete: Restrict)
   version     Int       @default(1)
 
+  creationKey       String? @map("creation_key") @db.Uuid
+  creationSignature String? @map("creation_signature") @db.Char(64)
+
+  @@unique([plannerId, creationKey])
   @@index([plannerId, projectId])
   @@index([plannerId, ownerId])
   @@map("tasks")
