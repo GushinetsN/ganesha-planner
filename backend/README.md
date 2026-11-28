@@ -16,6 +16,8 @@ bun run dev
 
 При изменении модели в `prisma/schema.prisma` создайте миграцию на отдельной базе разработки командой `bun run --cwd backend --bun prisma migrate dev --name <имя>`. Храните схему и SQL-миграцию в одном коммите.
 
+Миграция `20261128010000_unicode_directory_names` использует PostgreSQL 18 с кодировкой UTF-8. Если в одном справочнике уже есть имена, совпадающие после Unicode case folding, миграция прервётся и выведет справочник, ID ежедневника и ID конфликтующих записей. Переименуйте записи с согласия владельца, затем отметьте миграцию как откаченную командой `bun run --cwd backend --bun prisma migrate resolve --rolled-back 20261128010000_unicode_directory_names` и повторите `bun run db:deploy`.
+
 ## Создание задачи
 
 Отправьте JSON в `POST /api/tasks`. Обязательны `requestId` (UUID операции) и `title`. Остальные поля можно опустить: `description`, `date` (ГГГГ-ММ-ДД), `time` (ЧЧ:ММ), `tags` (массив строк), `projectId` и `ownerId`. Время требует даты.

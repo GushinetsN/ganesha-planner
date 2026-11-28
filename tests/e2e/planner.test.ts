@@ -234,10 +234,10 @@ for (const receivedByServer of [false, true]) {
 test('refresh keeps current task filters, selection and an unsaved draft', async () => {
   const planner = await databaseClient.planner.findFirstOrThrow();
   const project = await databaseClient.project.create({ data: {
-    plannerId: planner.id, title: 'Проверка фильтра', nameKey: 'проверка фильтра',
+    plannerId: planner.id, title: 'Проверка фильтра',
   } });
   const owner = await databaseClient.person.create({ data: {
-    plannerId: planner.id, name: 'Мария', nameKey: 'мария',
+    plannerId: planner.id, name: 'Мария',
   } });
   const saved = await databaseClient.task.create({ data: {
     plannerId: planner.id, title: 'Контрольная задача', projectId: project.id, ownerId: owner.id,
@@ -619,10 +619,10 @@ async function createDirectoryEntry(page: Page, kind: 'project' | 'person', titl
 async function seedLinks(projectTitle = 'Рабочий проект', personName = 'Тамара') {
   const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
   const project = await databaseClient.project.create({ data: {
-    plannerId, title: projectTitle, nameKey: projectTitle.toLowerCase(),
+    plannerId, title: projectTitle,
   } });
   const person = await databaseClient.person.create({ data: {
-    plannerId, name: personName, nameKey: personName.toLowerCase(),
+    plannerId, name: personName,
   } });
   return { plannerId, project, person };
 }
@@ -671,7 +671,7 @@ test('mandala creates linked records and the same task opens across the three vi
 test('task search and filters persist by ID and a taskless project shows zero results', async () => {
   const { plannerId, project, person } = await seedLinks();
   const empty = await databaseClient.project.create({
-    data: { plannerId, title: 'Пустой проект', nameKey: 'пустой проект' },
+    data: { plannerId, title: 'Пустой проект' },
   });
   await databaseClient.task.createMany({ data: [
     { plannerId, title: 'Проверить свет', date: new Date(today), tags: ['зал'], projectId: project.id, ownerId: person.id },
@@ -690,7 +690,7 @@ test('task search and filters persist by ID and a taskless project shows zero re
   await page.getByRole('combobox', { name: 'Ответственный' }).selectOption(person.id);
   await page.getByRole('combobox', { name: 'Просмотр задач' }).selectOption('today');
   await databaseClient.project.update({
-    where: { id: project.id }, data: { title: 'Проект после возврата', nameKey: 'проект после возврата', version: 2 },
+    where: { id: project.id }, data: { title: 'Проект после возврата', version: 2 },
   });
   await returnToTab(page);
   await page.getByText('Сегодня · Тамара · Проект после возврата', { exact: true }).waitFor();

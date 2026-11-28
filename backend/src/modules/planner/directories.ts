@@ -15,8 +15,6 @@ function representation(row: Project | Person) {
     : { id, version, description, name: row.name, role: row.role, avatar: row.avatar };
 }
 
-const nameKey = (name: string) => name.toLocaleLowerCase('ru').normalize('NFC');
-
 function invalidBody(context: Context, message?: string) {
   if (message) return context.json({ error: { code: 'invalid_directory', message } }, 422);
   return context.json({ error: { code: 'invalid_json', message: 'Не удалось прочитать данные записи.' } }, 400);
@@ -50,8 +48,8 @@ export function directoryRoutes(db: PrismaClient, directory: Directory) {
       db, directory, requestId, Object.values(fields),
       async (transaction, id) => {
         const row = 'title' in fields
-          ? await transaction.project.create({ data: { ...fields, id, plannerId, nameKey: nameKey(fields.title) } })
-          : await transaction.person.create({ data: { ...fields, id, plannerId, nameKey: nameKey(fields.name) } });
+          ? await transaction.project.create({ data: { ...fields, id, plannerId } })
+          : await transaction.person.create({ data: { ...fields, id, plannerId } });
         return representation(row);
       },
       async (transaction, id) => {
@@ -71,8 +69,7 @@ export function directoryRoutes(db: PrismaClient, directory: Directory) {
 
     const { id, version } = context.var;
     const where = { id, plannerId, version };
-    const name = 'title' in patch.data ? patch.data.title : 'name' in patch.data ? patch.data.name : undefined;
-    const data = { ...patch.data, ...(name ? { nameKey: nameKey(name) } : {}), version: { increment: 1 } };
+    const data = { ...patch.data, version: { increment: 1 } };
     const [updated] = projects ? await db.project.updateManyAndReturn({ where, data })
       : await db.person.updateManyAndReturn({ where, data });
     if (updated) return context.json(representation(updated));

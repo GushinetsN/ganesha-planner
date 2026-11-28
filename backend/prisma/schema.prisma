@@ -45,13 +45,11 @@ model Project {
   plannerId   String  @map("planner_id") @db.Uuid
   planner     Planner @relation(fields: [plannerId], references: [id], onDelete: Restrict)
   title       String  @db.VarChar(120)
-  nameKey     String  @map("name_key")
   description String  @default("") @db.VarChar(1200)
   version     Int     @default(1)
   tasks       Task[]
 
   @@unique([plannerId, id])
-  @@unique([plannerId, nameKey])
   @@map("projects")
 }
 
@@ -60,7 +58,6 @@ model Person {
   plannerId   String  @map("planner_id") @db.Uuid
   planner     Planner @relation(fields: [plannerId], references: [id], onDelete: Restrict)
   name        String  @db.VarChar(120)
-  nameKey     String  @map("name_key")
   role        String  @default("") @db.VarChar(120)
   description String  @default("") @db.VarChar(1200)
   avatar      String?
@@ -68,7 +65,6 @@ model Person {
   tasks       Task[]
 
   @@unique([plannerId, id])
-  @@unique([plannerId, nameKey])
   @@map("people")
 }
 

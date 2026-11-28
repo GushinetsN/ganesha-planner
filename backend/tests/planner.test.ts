@@ -62,17 +62,17 @@ test('GET returns only the selected planner records and local-day card', async (
     id: crypto.randomUUID(), timeZone: 'UTC',
   } });
   const project = await api.db.project.create({ data: {
-    plannerId: primary.id, title: 'Проект', nameKey: 'проект',
+    plannerId: primary.id, title: 'Проект',
   } });
   const person = await api.db.person.create({ data: {
-    plannerId: primary.id, name: 'Лидия', nameKey: 'лидия', avatar: 'parvati',
+    plannerId: primary.id, name: 'Лидия', avatar: 'parvati',
   } });
   const task = await api.db.task.create({ data: {
     plannerId: primary.id, title: 'Репетиция', date: new Date('2026-11-28'),
     time: new Date('1970-01-01T14:10:00Z'), projectId: project.id, ownerId: person.id,
   } });
   const foreignProject = await api.db.project.create({ data: {
-    plannerId: other.id, title: 'Чужой проект', nameKey: 'чужой проект',
+    plannerId: other.id, title: 'Чужой проект',
   } });
   await api.db.task.create({ data: {
     plannerId: other.id, title: 'Чужая задача', projectId: foreignProject.id,
@@ -112,10 +112,10 @@ test('POST saves title-only and dated tasks and GET returns their exact fields',
     where: { timeZone: 'Asia/Novosibirsk' },
   });
   const project = await api.db.project.create({ data: {
-    plannerId: planner.id, title: 'Локальный проект', nameKey: 'локальный проект',
+    plannerId: planner.id, title: 'Локальный проект',
   } });
   const person = await api.db.person.create({ data: {
-    plannerId: planner.id, name: 'Локальный человек', nameKey: 'локальный человек',
+    plannerId: planner.id, name: 'Локальный человек',
   } });
   const basic = await postTask({ requestId: crypto.randomUUID(), title: 'Только название' });
   expect(basic.status).toBe(201);
@@ -143,10 +143,10 @@ test('POST rejects invalid fields and both links from another planner without in
     id: crypto.randomUUID(), timeZone: 'UTC',
   } });
   const project = await api.db.project.create({ data: {
-    plannerId: foreignPlanner.id, title: 'Другой проект', nameKey: 'другой проект',
+    plannerId: foreignPlanner.id, title: 'Другой проект',
   } });
   const owner = await api.db.person.create({ data: {
-    plannerId: foreignPlanner.id, name: 'Другой человек', nameKey: 'другой человек',
+    plannerId: foreignPlanner.id, name: 'Другой человек',
   } });
 
   const before = await api.db.task.count();
@@ -284,6 +284,35 @@ test('directories normalize names independently and retry concurrent creates by 
     .toEqual([expect.objectContaining({ role: people.role, description: people.description, avatar: 'kali' })]);
 });
 
+test.each([
+  ['projects', 'title', 'Neue Straße', 'NEUE STRASSE'],
+  ['people', 'name', 'ταξις', 'ταξισ'],
+] as const)('directory %s rejects Unicode caseless twins on create and rename', async (kind, nameField, name, twin) => {
+  const requestId = crypto.randomUUID();
+  const payload = { requestId, [nameField]: name };
+  const response = await directoryRequest(kind, payload);
+  expect(response.status).toBe(201);
+  const record: DirectoryRecord = await response.json();
+  expect(record[nameField]).toBe(name);
+
+  const duplicate = await directoryRequest(kind, { requestId: crypto.randomUUID(), [nameField]: twin });
+  expect(duplicate.status).toBe(409);
+  expect((await duplicate.json()).error.code).toBe('duplicate_name');
+
+  const other = await addDirectory(kind, { [nameField]: name + ' 2' });
+  const conflictingRename = await directoryRequest(kind, { [nameField]: twin }, other);
+  expect(conflictingRename.status).toBe(409);
+  expect((await conflictingRename.json()).error.code).toBe('duplicate_name');
+
+  const sameRequestDifferentSpelling = await directoryRequest(kind, { ...payload, [nameField]: twin });
+  expect(sameRequestDifferentSpelling.status).toBe(409);
+  expect((await sameRequestDifferentSpelling.json()).error.code).toBe('request_conflict');
+
+  const rename = await directoryRequest(kind, { [nameField]: twin }, record);
+  expect(rename.status).toBe(200);
+  expect(await rename.json()).toMatchObject({ id: record.id, [nameField]: twin, version: 2 });
+});
+
 test('directory changes retain links, stale deletion rolls back, and deletion versions detached tasks', async () => {
   const project = await addDirectory('projects', { title: 'Для привязки' });
   const person = await addDirectory('people', { name: 'Для привязки', avatar: 'hanuman' });
@@ -347,8 +376,8 @@ test('directory changes retain links, stale deletion rolls back, and deletion ve
 
 test('directory IDs and task links cannot cross planner boundaries', async () => {
   const foreign = await api.db.planner.create({ data: { id: crypto.randomUUID(), timeZone: 'UTC' } });
-  const project = await api.db.project.create({ data: { plannerId: foreign.id, title: 'Чужой', nameKey: 'чужой' } });
-  const person = await api.db.person.create({ data: { plannerId: foreign.id, name: 'Чужой', nameKey: 'чужой' } });
+  const project = await api.db.project.create({ data: { plannerId: foreign.id, title: 'Чужой' } });
+  const person = await api.db.person.create({ data: { plannerId: foreign.id, name: 'Чужой' } });
   for (const [kind, entry] of [['projects', project], ['people', person]] as const) {
     const deletion = await directoryRequest(kind, undefined, entry);
     expect(deletion.status).toBe(412);
