@@ -8,8 +8,10 @@ export const avatarSchema = z.enum([
   'lakshmi', 'parvati', 'saraswati', 'shiva', 'vishnu',
 ]);
 
+export const recordIdSchema = z.uuid();
+
 const record = {
-  id: z.uuid(),
+  id: recordIdSchema,
   version: z.int().min(1),
   description: z.string(),
 };
@@ -24,18 +26,21 @@ export const taskSchema = z.object({
   ownerId: z.uuid().nullable(),
 });
 
+export const projectSchema = z.object({ ...record, title: z.string() });
+export const personSchema = z.object({
+  ...record,
+  name: z.string(),
+  role: z.string(),
+  avatar: avatarSchema.nullable(),
+});
+
 export const plannerSnapshotSchema = z.object({
   timeZone: z.string(),
   today: localDateSchema,
   nextDayInMs: z.int().min(1).max(86400000),
   tasks: z.array(taskSchema),
-  projects: z.array(z.object({ ...record, title: z.string() })),
-  people: z.array(z.object({
-    ...record,
-    name: z.string(),
-    role: z.string(),
-    avatar: avatarSchema.nullable(),
-  })),
+  projects: z.array(projectSchema),
+  people: z.array(personSchema),
   dailyCardId: cardIdSchema.nullable(),
 });
 
@@ -43,11 +48,23 @@ export const apiErrorSchema = z.object({
   error: z.object({ code: z.string(), message: z.string() }),
 });
 
+export const creationDeletedSchema = apiErrorSchema.extend({
+  error: apiErrorSchema.shape.error.extend({ code: z.literal('creation_deleted') }),
+  id: recordIdSchema,
+});
+
+const versionConflictSchema = apiErrorSchema.extend({
+  error: apiErrorSchema.shape.error.extend({ code: z.literal('version_conflict') }),
+});
+
+export const taskConflictSchema = versionConflictSchema.extend({ current: taskSchema.nullable() });
+export const projectConflictSchema = versionConflictSchema.extend({ current: projectSchema.nullable() });
+export const personConflictSchema = versionConflictSchema.extend({ current: personSchema.nullable() });
+
 export type Task = z.infer<typeof taskSchema>;
 export type PlannerSnapshot = z.infer<typeof plannerSnapshotSchema>;
 
 const requestIdSchema = z.uuid({ error: 'Некорректный идентификатор запроса.' });
-export const recordIdSchema = z.uuid();
 export const versionTagSchema = z.string().regex(/^"[1-9][0-9]*"$/)
   .transform(value => Number(value.slice(1, -1)))
   .pipe(z.int().max(2147483647));
@@ -80,8 +97,6 @@ export const createTaskSchema = taskFields.extend({
   projectId: taskFields.shape.projectId.default(null),
   ownerId: taskFields.shape.ownerId.default(null),
 }).refine(requiresDate, missingDateError);
-
-export const taskConflictSchema = apiErrorSchema.extend({ current: taskSchema.nullable() });
 
 const directoryName = z.string({ error: 'Укажите название или имя.' }).trim().normalize()
   .min(1, 'Укажите название или имя.').max(120, 'Укажите не более 120 символов.');

@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { apiErrorSchema, plannerSnapshotSchema, taskSchema } from '@ganesha-planner/contracts';
+import {
+  apiErrorSchema, creationDeletedSchema, personConflictSchema, plannerSnapshotSchema, projectConflictSchema,
+  taskConflictSchema, taskSchema,
+} from '@ganesha-planner/contracts';
 import { createApp } from '../src/app';
 import { createDatabase } from '../src/db/client';
 import { testDatabase } from './database';
@@ -217,16 +220,18 @@ test('one concurrent PATCH wins, stale PATCH and DELETE return the current task'
   ]);
   expect(responses.map(response => response.status).sort()).toEqual([200, 412]);
   const current = taskSchema.parse(await responses.find(response => response.status === 200)!.json());
-  const conflict = await responses.find(response => response.status === 412)!.json();
-  expect(conflict.current).toEqual(current);
+  const conflict = taskConflictSchema.parse(await responses.find(response => response.status === 412)!.json());
+  expect(conflict).toMatchObject({ current, error: { code: 'version_conflict' } });
   expect(current.version).toBe(2);
   const staleDelete = await changeTask(task.id, task.version);
   expect(staleDelete.status).toBe(412);
-  expect((await staleDelete.json()).current).toEqual(current);
+  expect(taskConflictSchema.parse(await staleDelete.json()).current).toEqual(current);
   expect(await api.db.task.count({ where: { id: task.id } })).toBe(1);
 
   expect((await changeTask(task.id, current.version)).status).toBe(204);
   expect(await api.db.task.count({ where: { id: task.id } })).toBe(0);
+  expect(taskConflictSchema.safeParse({ ...conflict, error: { ...conflict.error, code: 'invalid_task' } }).success)
+    .toBe(false);
 });
 
 type Directory = 'projects' | 'people';
@@ -302,9 +307,17 @@ test('directory changes retain links, stale deletion rolls back, and deletion ve
   for (const [kind, old, current] of [['projects', project, newProject], ['people', person, newPerson]] as const) {
     const stalePatch = await directoryRequest(kind, { description: 'Устаревший текст' }, old);
     const staleDelete = await directoryRequest(kind, undefined, old);
-    expect(stalePatch.status).toBe(412);
-    expect(staleDelete.status).toBe(412);
-    expect((await staleDelete.json()).current).toEqual(current);
+    const conflictSchema = kind === 'projects' ? projectConflictSchema : personConflictSchema;
+    for (const response of [stalePatch, staleDelete]) {
+      expect(response.status).toBe(412);
+      expect(conflictSchema.parse(await response.json())).toMatchObject({
+        current, error: { code: 'version_conflict' },
+      });
+    }
+    const error = { code: 'version_conflict', message: 'Конфликт версий' };
+    expect(conflictSchema.safeParse({ error }).success).toBe(false);
+    expect(conflictSchema.safeParse({ error, current: { id: old.id, version: old.version } }).success).toBe(false);
+    expect(conflictSchema.safeParse({ current, error: { ...error, code: 'invalid_directory' } }).success).toBe(false);
   }
   const unchanged = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
   expect(unchanged).toEqual(before);
@@ -321,6 +334,15 @@ test('directory changes retain links, stale deletion rolls back, and deletion ve
   expect(afterPerson.tasks.find(entry => entry.id === task.id))
     .toEqual({ ...task, projectId: null, ownerId: null, version: 3 });
   expect((await changeTask(task.id, 2, { title: 'Конфликт после человека' })).status).toBe(412);
+  for (const [kind, entry, schema] of [
+    ['projects', newProject, projectConflictSchema], ['people', newPerson, personConflictSchema],
+  ] as const) {
+    const alreadyDeleted = await directoryRequest(kind, undefined, entry);
+    expect(alreadyDeleted.status).toBe(412);
+    expect(schema.parse(await alreadyDeleted.json())).toMatchObject({
+      current: null, error: { code: 'version_conflict' },
+    });
+  }
 });
 
 test('directory IDs and task links cannot cross planner boundaries', async () => {
@@ -349,7 +371,7 @@ test('concurrent replay of a deleted task keeps the original receipt and does no
 
   const retries = await Promise.all([postTask(payload), postTask(payload)]);
   expect(retries.map(response => response.status)).toEqual([410, 410]);
-  for (const retry of retries) expect(await retry.json()).toMatchObject({
+  for (const retry of retries) expect(creationDeletedSchema.parse(await retry.json())).toMatchObject({
     id: entry.id, error: { code: 'creation_deleted' },
   });
   expect(await api.db.task.count({ where: { title: payload.title } })).toBe(0);
@@ -378,10 +400,18 @@ test('replay after deleting a project or person does not recreate the directory 
     expect((await directoryRequest(kind, undefined, record)).status).toBe(204);
     const retried = await directoryRequest(kind, payload);
     expect(retried.status).toBe(410);
-    expect(await retried.json()).toMatchObject({ id: record.id, error: { code: 'creation_deleted' } });
+    expect(creationDeletedSchema.parse(await retried.json())).toMatchObject({
+      id: record.id, error: { code: 'creation_deleted' },
+    });
     const snapshot = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
     expect(snapshot[kind].some(entry => entry.id === record.id)).toBe(false);
   }
+  const error = { code: 'creation_deleted', message: 'Запись удалена' };
+  expect(creationDeletedSchema.safeParse({ error }).success).toBe(false);
+  expect(creationDeletedSchema.safeParse({ error, id: 'invalid' }).success).toBe(false);
+  expect(creationDeletedSchema.safeParse({
+    id: crypto.randomUUID(), error: { ...error, code: 'request_conflict' },
+  }).success).toBe(false);
 });
 
 function drawCard(position: number) {
