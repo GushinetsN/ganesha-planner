@@ -321,7 +321,7 @@
       if (task) openTask(task, button, button.dataset.taskBack ?? 'К списку задач', taskOpeningPoint(event, button));
     }
 
-    function mount(table) {
+    function mount(table, selectedDate) {
       grid = table;
       updateVisibility();
       if (!grid) {
@@ -333,6 +333,7 @@
       }
 
       refresh();
+      if (selectedDate && hasDate) selectDay(selectedDate);
       bindMandalaReveal(grid.tBodies[0]);
       grid.addEventListener('click', event => {
         const button = event.target.closest('[data-day], [data-task-day]');

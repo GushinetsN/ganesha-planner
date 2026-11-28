@@ -35,7 +35,7 @@
     list.closest('.task-labels').hidden = !list.children.length;
   };
 
-  window.createPlannerTaskCard = (planner, ganesha, onTag, onEdit, onRemove) => {
+  window.createPlannerTaskCard = (planner, ganesha, onTag, onEdit, onRemove, navigate) => {
     const dialog = planner.querySelector('#task-card');
     const closeButton = dialog.querySelector('.task-close');
     const title = dialog.querySelector('#task-title');
@@ -74,6 +74,21 @@
       dialog.style.setProperty('--task-bottom', Math.max(edge, viewport.clientHeight - bottom) + 'px');
     }
 
+    function link(node, label, empty, kind, field, id) {
+      node.textContent = label || empty;
+      if (!label || !id) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'records-link';
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        source = undefined;
+        dialog.close();
+        navigate(kind, { [field]: id });
+      });
+      node.replaceChildren(button);
+    }
+
     function showTask(task) {
       activeTask = task;
       title.textContent = task.title;
@@ -84,8 +99,8 @@
         const date = formatDate.format(new Date(task.date)).replace(/\sг\.$/u, '');
         time.textContent = task.time ? date + ' · ' + task.time : date;
       }
-      owner.textContent = task.owner || 'Не назначен';
-      project.textContent = task.project || 'Без проекта';
+      link(owner, task.owner, 'Не назначен', 'people', 'person', task.ownerId);
+      link(project, task.project, 'Без проекта', 'projects', 'project', task.projectId);
       description.textContent = task.description ?? '';
       description.parentElement.hidden = !task.description;
       window.printPlannerTags(tags, task.tags, tag => {

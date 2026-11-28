@@ -63,7 +63,7 @@
 
   window.plannerSections ??= {};
   window.plannerSections.projects = (root, {
-    tasks, projects, today, selection = {}, navigate, leaveDraft,
+    tasks, projects, today, selection = {}, navigate, leaveDraft, mountInlineEntry, editEntry, removeEntry,
   }) => {
     root.innerHTML = `
       <div class="planner-projects planner-records">
@@ -82,11 +82,25 @@
             <div class="records-core projects-detail-body" hidden>
               <header class="records-card-heading">
                 <h3 class="records-title" id="projects-details-title" aria-live="polite"></h3>
+                <div class="planner-card-actions" role="group" aria-label="Действия с записью">
+                  <button class="planner-icon-action records-card-action projects-edit" type="button" aria-label="Редактировать проект" aria-haspopup="dialog">
+                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
+                  </button>
+                  <button class="planner-icon-action records-card-action projects-delete" type="button" aria-label="Удалить проект" aria-haspopup="dialog">
+                    <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
+                  </button>
+                </div>
               </header>
               <div class="records-copy records-scroll">
                 <p class="projects-description records-description" hidden></p>
               </div>
             </div>
+          <div class="records-actions">
+            <button class="planner-action planner-action--primary section-create" type="button" aria-controls="projects-entry" aria-description="Новый проект">
+              <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-create"/></svg>
+              Создать
+            </button>
+          </div>
         </section>
         <aside class="records-related" aria-label="Связи проекта" hidden>
               <section class="records-relation" aria-labelledby="projects-team-title">
@@ -110,6 +124,10 @@
                 <ul class="projects-task-list records-scroll"></ul>
               </section>
         </aside>
+        <section class="records-editor" aria-labelledby="projects-entry-title" hidden>
+          <h3 id="projects-entry-title">Новый проект</h3>
+          <div class="records-scroll" id="projects-entry"></div>
+        </section>
       </div>`;
 
     let directory;
@@ -131,6 +149,14 @@
     const agendaStatus = related.querySelector('.projects-agenda-status');
     const taskList = related.querySelector('.projects-task-list');
     const all = related.querySelector('.projects-all');
+    const entryForm = root.querySelector('#projects-entry');
+    const entryPanel = entryForm.closest('.records-editor');
+    const openNewEntry = mountInlineEntry({
+      collection: 'projects', panel: root.querySelector('.planner-projects'),
+      editor: entryForm, trigger: root.querySelector('[aria-controls="projects-entry"]'), onToggle: showDetails,
+    });
+    root.querySelector('.projects-edit').addEventListener('click', () => editEntry('projects', directory.get(activeProject)));
+    root.querySelector('.projects-delete').addEventListener('click', () => removeEntry('projects', directory.get(activeProject)));
     let preferred = selection.project;
     let activeProject;
 
@@ -142,10 +168,16 @@
       agendaStatus.textContent = entries.length ? '' : emptyMessage;
     }
 
+    function showDetails() {
+      detailBody.hidden = !activeProject;
+      detailBody.inert = !entryPanel.hidden;
+      related.hidden = detailBody.hidden || detailBody.inert;
+    }
+
     function showProject(id) {
       activeProject = id;
       const project = directory.get(id);
-      detailBody.hidden = related.hidden = !project;
+      showDetails();
       period.disabled = !project;
       if (!project) return;
 
@@ -179,6 +211,7 @@
         indicator.classList.add('projects-current');
         choice.prepend(icon('pavilion'));
         choice.append(indicator);
+        choice.dataset.recordId = id;
         choice.setAttribute('aria-controls', details.id);
         choice.setAttribute('aria-pressed', String(id === selected));
         choice.addEventListener('click', () => leaveDraft(() => {
@@ -200,6 +233,7 @@
 
     function refresh(entries) {
       const top = taskList.scrollTop;
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.recordId : undefined;
       today = entries.today;
       directory = new Map(entries.projects.slice().sort((a, b) => collator.compare(a.name, b.name))
         .map(project => [project.id, project]));
@@ -209,6 +243,7 @@
       preferred = activeProject ?? preferred;
       renderProjects({ keepSelection: true });
       taskList.scrollTop = top;
+      if (focused) list.querySelector(`[data-record-id="${focused}"]`)?.focus({ preventScroll: true });
     }
 
     function updateReset() {
@@ -236,6 +271,6 @@
     });
     refresh({ tasks, projects, today });
     updateReset();
-    return { refresh };
+    return { refresh, openNewEntry };
   };
 })();

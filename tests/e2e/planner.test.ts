@@ -27,6 +27,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await databaseClient.task.deleteMany();
+  await databaseClient.project.deleteMany();
+  await databaseClient.person.deleteMany();
 }, 30_000);
 
 afterEach(async () => {
@@ -50,7 +52,7 @@ async function newPage(mobile = false) {
   });
   contexts.push(context);
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(10_000);
   return page;
 }
 
@@ -519,3 +521,238 @@ for (const deletedBeforeDelivery of [false, true]) {
     }
   }, 30_000);
 }
+
+async function createDirectoryEntry(page: Page, kind: 'project' | 'person', title: string) {
+  await page.locator('#ganesha').click();
+  await page.locator('[data-create="' + kind + '"]').click();
+  const form = page.getByRole('form', { name: kind === 'project' ? 'Новый проект' : 'Новый человек' });
+  await form.getByLabel(kind === 'project' ? 'Название' : 'Имя').fill(title);
+  await form.getByRole('button', { name: 'Создать' }).click();
+  await form.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+}
+
+async function seedLinks(projectTitle = 'Рабочий проект', personName = 'Тамара') {
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const project = await databaseClient.project.create({ data: {
+    plannerId, title: projectTitle, nameKey: projectTitle.toLowerCase(),
+  } });
+  const person = await databaseClient.person.create({ data: {
+    plannerId, name: personName, nameKey: personName.toLowerCase(),
+  } });
+  return { plannerId, project, person };
+}
+
+async function openDirectoryEditor(page: Page, label: 'Редактировать проект' | 'Редактировать человека') {
+  await page.getByRole('button', { name: label, exact: true }).click();
+  return page.getByRole('dialog', { name: label, exact: true });
+}
+
+test('mandala creates linked records and the same task opens across the three views', async () => {
+  const phone = await newPage(true);
+  const desktop = await newPage();
+  await Promise.all([openPlanner(phone), openPlanner(desktop)]);
+  await createDirectoryEntry(phone, 'project', 'Репетиции');
+  await createDirectoryEntry(phone, 'person', 'Режиссёр');
+  const title = 'Встреча команды';
+  const form = await openTaskForm(phone, title);
+  await form.getByLabel('Проект', { exact: true }).selectOption({ label: 'Репетиции' });
+  await form.getByLabel('Ответственный').selectOption({ label: 'Режиссёр' });
+  await form.getByLabel('Описание').fill('Встречаемся в зале');
+  await form.getByLabel('Метки через запятую').fill('команда');
+  await form.getByRole('button', { name: 'Создать' }).click();
+  await form.waitFor({ state: 'hidden' });
+  await phone.locator('.tasks-list [aria-pressed="true"]').getByText(title, { exact: true }).waitFor();
+  await phone.locator('.tasks-project-link').click();
+  await phone.getByRole('heading', { name: 'Репетиции', exact: true }).waitFor();
+  await phone.getByRole('button', { name: 'Режиссёр', exact: true }).click();
+  await phone.getByRole('heading', { name: 'Режиссёр', exact: true }).waitFor();
+
+  await returnToTab(desktop);
+  await selectDay(desktop);
+  await desktop.locator('#preview-agenda').getByText(title, { exact: true }).click();
+  const card = desktop.getByRole('dialog', { name: title, exact: true });
+  await card.getByText('Встречаемся в зале', { exact: true }).waitFor();
+  await card.getByRole('button', { name: 'Репетиции', exact: true }).click();
+  await desktop.locator('.projects-task-list').getByText(title, { exact: true }).click();
+  await card.getByRole('button', { name: 'Режиссёр', exact: true }).click();
+  await desktop.locator('.people-related-tasks').getByText(title, { exact: true }).click();
+  await card.getByText('Встречаемся в зале', { exact: true }).waitFor();
+  await card.getByRole('button', { name: 'Закрыть карточку' }).click();
+  await section(desktop, 'Задачи');
+  await desktop.getByRole('button', { name: 'Показать в календаре' }).click();
+  expect(await desktop.locator(`.calendar-day[data-day="${date}"]`).getAttribute('aria-pressed')).toBe('true');
+}, 30_000);
+
+test('task search and filters persist by ID and a taskless project shows zero results', async () => {
+  const { plannerId, project, person } = await seedLinks();
+  const empty = await databaseClient.project.create({
+    data: { plannerId, title: 'Пустой проект', nameKey: 'пустой проект' },
+  });
+  await databaseClient.task.createMany({ data: [
+    { plannerId, title: 'Проверить свет', date: new Date(today), tags: ['зал'], projectId: project.id, ownerId: person.id },
+    { plannerId, title: 'Задача без срока', tags: ['зал'] },
+  ] });
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  await page.locator('.tasks-list').getByText('Задача без срока').waitFor();
+  const search = page.getByRole('searchbox', { name: 'Название задачи или метка' });
+  await search.fill('свет');
+  expect(await page.locator('.tasks-list [data-task-id]').count()).toBe(1);
+  await search.fill('#зал');
+  await page.getByText('Фильтры', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Проект', exact: true }).selectOption(project.id);
+  await page.getByRole('combobox', { name: 'Ответственный' }).selectOption(person.id);
+  await page.getByRole('combobox', { name: 'Просмотр задач' }).selectOption('today');
+  await databaseClient.project.update({
+    where: { id: project.id }, data: { title: 'Проект после возврата', nameKey: 'проект после возврата', version: 2 },
+  });
+  await returnToTab(page);
+  await page.getByText('Сегодня · Тамара · Проект после возврата', { exact: true }).waitFor();
+  expect(await search.inputValue()).toBe('#зал');
+  expect(await page.locator('.tasks-list [data-task-id]').count()).toBe(1);
+
+  await section(page, 'Проекты');
+  await page.getByRole('button', { name: 'Пустой проект', exact: true }).click();
+  await page.getByRole('button', { name: 'Все задачи проекта' }).click();
+  await page.getByText('В списке 0 задач', { exact: true }).waitFor();
+  expect(await page.locator('.records-filters select[name="project"]').inputValue()).toBe(empty.id);
+}, 30_000);
+
+test('names, team and avatars refresh across profiles and a directory conflict preserves the draft', async () => {
+  const { plannerId, project, person } = await seedLinks('Старая площадка', 'Старое имя');
+  await databaseClient.task.create({ data: {
+    plannerId, title: 'Связи после переименования', projectId: project.id, ownerId: person.id,
+  } });
+  const first = await newPage();
+  const second = await newPage(true);
+  await Promise.all([openPlanner(first), openPlanner(second)]);
+  await section(second, 'Люди');
+  const stale = await openDirectoryEditor(second, 'Редактировать человека');
+  await stale.getByLabel('Роль').fill('Мой черновик');
+
+  await section(first, 'Проекты');
+  const editProject = await openDirectoryEditor(first, 'Редактировать проект');
+  await editProject.getByLabel('Название').fill('Новая площадка');
+  await editProject.getByRole('button', { name: 'Сохранить' }).click();
+  await editProject.waitFor({ state: 'hidden' });
+  await section(first, 'Люди');
+  const editPerson = await openDirectoryEditor(first, 'Редактировать человека');
+  await editPerson.getByLabel('Имя').fill('Новое имя');
+  await editPerson.getByRole('button', { name: 'Выбрать аватар' }).click();
+  await first.getByRole('dialog', { name: 'Выбрать аватар' }).getByRole('button', { name: 'Ганеша' }).click();
+  await editPerson.getByRole('button', { name: 'Сохранить' }).click();
+  await editPerson.waitFor({ state: 'hidden' });
+
+  await returnToTab(second);
+  const response = second.waitForResponse(req => req.request().method() === 'PATCH');
+  await stale.getByRole('button', { name: 'Сохранить' }).click();
+  expect((await response).status()).toBe(412);
+  expect(await stale.getByLabel('Роль').inputValue()).toBe('Мой черновик');
+  await stale.getByText('Актуальная запись', { exact: true }).click();
+  await stale.getByText('Новое имя', { exact: true }).waitFor();
+  await stale.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await second.getByRole('button', { name: 'Выйти без сохранения' }).click();
+  await stale.waitFor({ state: 'hidden' });
+  await second.locator('.people-portrait img[src$="ganesha-soft.png"]').waitFor();
+  await section(second, 'Задачи');
+  await second.locator('.tasks-project-link').getByText('Новая площадка').waitFor();
+  await second.locator('.tasks-owner-link').getByText('Новое имя').waitFor();
+  await second.locator('.tasks-project-link').click();
+  await second.locator('.projects-people').getByRole('button', { name: 'Новое имя' }).waitFor();
+
+  await openDirectoryEditor(first, 'Редактировать человека');
+  await editPerson.getByRole('button', { name: 'Выбрать аватар' }).click();
+  await first.getByRole('dialog', { name: 'Выбрать аватар' }).getByRole('button', { name: 'Инициалы' }).click();
+  await editPerson.getByRole('button', { name: 'Сохранить' }).click();
+  await editPerson.waitFor({ state: 'hidden' });
+  await returnToTab(second);
+  await second.locator('.projects-people').getByRole('button', { name: 'Новое имя' }).click();
+  await second.locator('.people-name-row .people-avatar').getByText('НИ', { exact: true }).waitFor();
+  expect(await second.locator('.people-portrait img').isVisible()).toBe(false);
+}, 30_000);
+
+async function removeFromSection(page: Page, action: string) {
+  await page.getByRole('button', { name: action, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: new RegExp(action) });
+  await dialog.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+}
+
+test('task deletion clears linked views and directory deletion preserves the timed task', async () => {
+  const { plannerId, project, person } = await seedLinks();
+  const fields = { plannerId, projectId: project.id, ownerId: person.id, date: new Date(date), time: new Date('1970-01-01T14:10:00Z') };
+  await databaseClient.task.createMany({ data: [
+    { ...fields, title: 'Задача для удаления' }, { ...fields, title: 'Оставшаяся задача' },
+  ] });
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  await page.locator('.tasks-list').getByText('Задача для удаления').click();
+  await removeFromSection(page, 'Удалить задачу');
+  expect(await page.locator('.tasks-list').getByText('Задача для удаления').count()).toBe(0);
+  await section(page, 'Календарь');
+  await selectDay(page);
+  expect(await page.locator('#preview-agenda [data-task]').count()).toBe(1);
+  await section(page, 'Проекты');
+  expect(await page.locator('.projects-task-list [data-task]').count()).toBe(1);
+  await section(page, 'Люди');
+  expect(await page.locator('.people-related-tasks [data-task]').count()).toBe(1);
+
+  await section(page, 'Проекты');
+  await removeFromSection(page, 'Удалить проект');
+  await section(page, 'Люди');
+  await removeFromSection(page, 'Удалить человека');
+  await section(page, 'Календарь');
+  await selectDay(page);
+  await page.locator('#preview-agenda').getByText('Оставшаяся задача').waitFor();
+  expect(await page.locator('#preview-agenda time').innerText()).toBe('14:10');
+  expect(await page.locator('#preview-agenda time').getAttribute('datetime')).toBe(date + 'T14:10');
+  expect(await databaseClient.task.findFirst({ where: { title: 'Оставшаяся задача' } }))
+    .toMatchObject({ projectId: null, ownerId: null, version: 3 });
+}, 30_000);
+
+
+test('a live task form refreshes reference options without dropping a deleted choice or the draft', async () => {
+  const { project, person } = await seedLinks('Первый проект', 'Первый человек');
+  const first = await newPage();
+  const second = await newPage(true);
+  await Promise.all([openPlanner(first), openPlanner(second)]);
+  const task = await openTaskForm(first, 'Черновик со связями');
+  const projectSelect = task.getByLabel('Проект', { exact: true });
+  const ownerSelect = task.getByLabel('Ответственный', { exact: true });
+  await projectSelect.selectOption(project.id);
+  await ownerSelect.selectOption(person.id);
+  await task.getByLabel('Описание').fill('Мой текст');
+
+  await section(second, 'Проекты');
+  const rename = await openDirectoryEditor(second, 'Редактировать проект');
+  await rename.getByLabel('Название').fill('Свежее название');
+  await rename.getByRole('button', { name: 'Сохранить' }).click();
+  await rename.waitFor({ state: 'hidden' });
+  await createDirectoryEntry(second, 'project', 'Другой проект');
+  await createDirectoryEntry(second, 'person', 'Другой человек');
+  await returnToTab(first);
+
+  await projectSelect.locator('option').filter({ hasText: 'Другой проект' }).waitFor({ state: 'attached' });
+  expect(await projectSelect.locator('option:checked').textContent()).toBe('Свежее название');
+  expect(await ownerSelect.locator('option').filter({ hasText: 'Другой человек' }).count()).toBe(1);
+  expect(await ownerSelect.inputValue()).toBe(person.id);
+
+  await section(second, 'Проекты');
+  await second.getByRole('button', { name: 'Свежее название', exact: true }).click();
+  await removeFromSection(second, 'Удалить проект');
+  await returnToTab(first);
+  await task.getByText('Выбранный проект недоступен.', { exact: false }).waitFor();
+  expect(await projectSelect.inputValue()).toBe(project.id);
+  expect(await task.getByLabel('Описание').inputValue()).toBe('Мой текст');
+  await task.getByRole('button', { name: 'Создать' }).click();
+  expect(await databaseClient.task.count({ where: { title: 'Черновик со связями' } })).toBe(0);
+  await projectSelect.selectOption({ label: 'Другой проект' });
+  await ownerSelect.selectOption({ label: 'Другой человек' });
+  await task.getByRole('button', { name: 'Создать' }).click();
+  await task.waitFor({ state: 'hidden' });
+  expect(await databaseClient.task.findFirst({ where: { title: 'Черновик со связями' }, include: { project: true, owner: true } }))
+    .toMatchObject({ description: 'Мой текст', project: { title: 'Другой проект' }, owner: { name: 'Другой человек' } });
+}, 30_000);

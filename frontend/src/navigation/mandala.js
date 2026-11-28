@@ -46,10 +46,12 @@
   const data = window.plannerData;
   const card = window.createPlannerTaskCard(planner, ganesha,
     (tag, task) => navigateSection('tasks', { tag, task: task.id }),
-    task => creation.openEdit(task), task => creation.openRemoval(task));
+    task => creation.openEdit('tasks', task), task => creation.openRemoval('tasks', task), navigateSection);
   const calendar = window.createPlannerCalendar(sectionTitle, card.open, data.entries);
+  const entryKinds = { task: 'tasks', project: 'projects', person: 'people' };
+  const selectionProperties = { tasks: 'task', projects: 'project', people: 'person' };
   const creation = window.createPlannerEntryCard(planner,
-    entry => navigateSection('tasks', { task: entry.id }));
+    (kind, entry) => navigateSection(kind, { [selectionProperties[kind]]: entry.id }));
   const load = planner.querySelector('#planner-load');
   const loadMessage = load.querySelector('#planner-load-message');
   const retry = load.querySelector('#planner-retry');
@@ -58,7 +60,7 @@
   const buttons = [...mandala.querySelectorAll('.mandala-section')];
   const groups = [...mandala.querySelectorAll('.mandala-slot')];
   const slots = groups.map(group => Number(group.dataset.angle));
-  const newTask = mandala.querySelector('[data-create="task"]');
+  const newEntries = mandala.querySelectorAll('[data-create]');
   let currentSection;
   let displayedEntries;
 
@@ -188,11 +190,11 @@
     const template = document.getElementById(name);
     sectionBody.replaceChildren();
     if (!mountSection && template) sectionBody.append(template.content.cloneNode(true));
-    calendar.mount(sectionBody.querySelector('.calendar-grid'));
+    calendar.mount(sectionBody.querySelector('.calendar-grid'), selection.date);
     currentSection = mountSection?.(sectionBody, {
       ...data.entries(), selection, navigate: navigateSection,
       mountInlineEntry: creation.mountInline, leaveDraft: creation.leaveDraft,
-      editTask: creation.openEdit, removeTask: creation.openRemoval,
+      editEntry: creation.openEdit, removeEntry: creation.openRemoval,
     });
     content.scrollTop = 0;
   }
@@ -211,12 +213,15 @@
 
   function activateButton(button) {
     if (!button || button.disabled || planner.dataset.view !== 'menu') return;
-    if (button === newTask) {
-      if (section.dataset.section === 'tasks') {
-        setView('section');
-        currentSection.openNewEntry();
-      } else navigateSection('tasks', {}, () => currentSection.openNewEntry());
-    } else navigateSection(button.dataset.section);
+    const target = entryKinds[button.dataset.create];
+    if (!target) {
+      navigateSection(button.dataset.section);
+      return;
+    }
+    if (section.dataset.section === target) {
+      setView('section');
+      currentSection.openNewEntry();
+    } else navigateSection(target, {}, () => currentSection.openNewEntry());
   }
 
   function closeMenu() {
@@ -235,7 +240,7 @@
     loadMessage.textContent = error || (loading ? 'Загружаем ежедневник…' : '');
     retry.hidden = !error;
     sectionBody.hidden = !snapshot;
-    newTask.disabled = !snapshot;
+    for (const button of newEntries) button.disabled = !snapshot;
 
     if (entries === displayedEntries) return;
     displayedEntries = entries;

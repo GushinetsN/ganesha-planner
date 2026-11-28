@@ -20,7 +20,7 @@
 
   window.plannerSections ??= {};
   window.plannerSections.tasks = (root, {
-    tasks, people, projects, today, selection = {}, navigate, mountInlineEntry, leaveDraft, editTask, removeTask,
+    tasks, people, projects, today, selection = {}, navigate, mountInlineEntry, leaveDraft, editEntry, removeEntry,
   }) => {
     root.innerHTML = `
       <div class="planner-tasks planner-records">
@@ -69,6 +69,7 @@
             </header>
             <div class="records-copy records-scroll">
               <p class="tasks-detail-meta"></p>
+              <button class="planner-action planner-action--quiet tasks-calendar-link" type="button">Показать в календаре</button>
               <div class="task-labels" hidden><h4>Метки</h4><ul class="planner-tags"></ul></div>
               <p class="tasks-detail-description" hidden></p>
             </div>
@@ -118,6 +119,8 @@
     const detailTitle = details.querySelector('.tasks-detail-title');
     const detailCopy = details.querySelector('.records-copy');
     const detailMeta = details.querySelector('.tasks-detail-meta');
+    const calendarLink = details.querySelector('.tasks-calendar-link');
+    calendarLink.addEventListener('click', () => navigate('calendar', { date: selectedTask.date }));
     const detailDescription = details.querySelector('.tasks-detail-description');
     const tags = details.querySelector('.planner-tags');
     const related = root.querySelector('.records-related');
@@ -127,12 +130,12 @@
     const noProject = related.querySelector('.tasks-no-project');
     let selectedTask = tasks.find(task => task.id === selection.task);
     let activeTag = selection.tag ?? '';
-    details.querySelector('.tasks-edit').addEventListener('click', () => editTask(selectedTask));
-    details.querySelector('.tasks-delete').addEventListener('click', () => removeTask(selectedTask));
+    details.querySelector('.tasks-edit').addEventListener('click', () => editEntry('tasks', selectedTask));
+    details.querySelector('.tasks-delete').addEventListener('click', () => removeEntry('tasks', selectedTask));
     ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.ownerId }));
     projectLink.addEventListener('click', () => navigate('projects', { project: selectedTask.projectId }));
     const openNewEntry = mountInlineEntry({
-      panel, editor, trigger: newButton, onToggle: showDetails,
+      collection: 'tasks', panel, editor, trigger: newButton, onToggle: showDetails,
     });
 
     function fillFilter(control, records, selected) {
@@ -145,6 +148,7 @@
     function refresh(entries) {
       const selectedId = selectedTask?.id;
       const scrollTop = scroll.scrollTop;
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.taskId : undefined;
       const detailsTop = detailCopy.scrollTop;
       tasks = entries.tasks;
       today = entries.today;
@@ -154,6 +158,7 @@
       render({ keepSelection: true });
       scroll.scrollTop = scrollTop;
       detailCopy.scrollTop = detailsTop;
+      if (focused) list.querySelector(`[data-task-id="${focused}"]`)?.focus({ preventScroll: true });
     }
 
     function dateLabel(task) {
@@ -169,6 +174,7 @@
       related.hidden = creating || !selectedTask;
       if (details.hidden) return;
       detailTitle.textContent = selectedTask.title;
+      calendarLink.hidden = !selectedTask.date;
       detailMeta.textContent = [dateLabel(selectedTask), selectedTask.time].filter(Boolean).join(', ') || 'Без срока';
       detailDescription.hidden = !selectedTask.description;
       detailDescription.textContent = selectedTask.description ?? '';

@@ -10,5 +10,5 @@ export function createDatabase(connectionString: string) {
   const options = url.searchParams.get('options');
   url.searchParams.set('options', options ? options + ' ' + searchPath : searchPath);
   const adapter = new PrismaPg({ connectionString: url.href }, { schema });
-  return new PrismaClient({ adapter });
+  return new PrismaClient({ adapter, transactionOptions: { maxWait: 5_000 } });
 }

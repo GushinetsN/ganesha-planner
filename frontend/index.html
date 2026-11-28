@@ -12,6 +12,7 @@
   <script src="src/navigation/ganesha-idle.js?v=head-lift" defer></script>
   <script src="src/calendar/calendar-weather.js?v=vertical-weather" defer></script>
   <script src="src/data/planner.js" defer></script>
+  <script src="src/records/avatars.js" defer></script>
   <script src="src/records/planner-entries.js?v=entry-selection" defer></script>
   <script src="src/calendar/calendar.js?v=right-entry" defer></script>
   <script src="src/calendar/calendar-deck.js?v=story-review" defer></script>
@@ -151,6 +152,18 @@
         </button>
       </header>
     </dialog>
+    <dialog class="task-card entry-card people-avatar-dialog" id="person-avatar-dialog" aria-labelledby="people-avatar-title">
+      <header class="task-card-heading">
+        <h2 id="people-avatar-title">Выбрать аватар</h2>
+        <form method="dialog">
+          <button type="submit" class="task-icon task-close" aria-label="Закрыть выбор аватара">
+            <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#close"/></svg>
+          </button>
+        </form>
+      </header>
+      <div class="people-avatar-gallery"></div>
+      <button class="planner-action people-avatar-initials" type="button">Инициалы</button>
+    </dialog>
     <dialog class="task-card entry-card" id="draft-discard" aria-labelledby="draft-discard-title" aria-describedby="draft-discard-description">
       <h2 id="draft-discard-title">Несохранённые изменения</h2>
       <form class="entry-form" method="dialog">
@@ -181,14 +194,22 @@
           <span data-entry-name-label>Название</span>
           <input name="title" required maxlength="120">
         </label>
-        <fieldset class="entry-fields" aria-label="Параметры задачи">
+        <fieldset class="entry-fields" data-entry-kind="tasks" aria-label="Параметры задачи">
           <label>Дата <input name="date" type="date"></label>
           <label>Время <input name="time" type="time"></label>
-          <label>Проект <select name="project"><option value="">Без проекта</option></select></label>
-          <label>Ответственный <select name="owner"><option value="">Не назначен</option></select></label>
+          <label>Проект <select name="project" aria-label="Проект"><option value="">Без проекта</option></select></label>
+          <label>Ответственный <select name="owner" aria-label="Ответственный"><option value="">Не назначен</option></select></label>
+          <p class="entry-note entry-wide" data-reference-hint role="status" hidden></p>
+        </fieldset>
+        <fieldset class="entry-fields" data-entry-kind="people" aria-label="Параметры человека" hidden disabled>
+          <div class="entry-wide people-edit-name">
+            <label>Роль <input name="role" maxlength="120"></label>
+            <input name="avatar" type="hidden">
+            <button class="planner-action people-avatar-trigger" type="button" aria-label="Выбрать аватар" aria-haspopup="dialog">Аватар</button>
+          </div>
         </fieldset>
         <label>Описание <textarea name="description" rows="3" maxlength="1200"></textarea></label>
-        <fieldset class="entry-fields">
+        <fieldset class="entry-fields" data-entry-kind="tasks">
           <label class="entry-wide">Метки через запятую <input name="tags" maxlength="150"></label>
         </fieldset>
         <p class="entry-error" role="alert" hidden></p>
@@ -232,10 +253,16 @@
             <button type="button" class="mandala-section" data-section="people" aria-label="Люди">
               <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>
             </button>
+            <button type="button" class="mandala-section" data-create="person" aria-label="Создать" aria-description="Новый человек" disabled>
+              <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#create"/></svg>
+            </button>
           </div>
           <div class="mandala-slot" data-angle="180">
             <button type="button" class="mandala-section" data-section="projects" aria-label="Проекты">
               <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>
+            </button>
+            <button type="button" class="mandala-section" data-create="project" aria-label="Создать" aria-description="Новый проект" disabled>
+              <svg class="mandala-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#create"/></svg>
             </button>
           </div>
           <div class="mandala-slot" data-angle="270">
