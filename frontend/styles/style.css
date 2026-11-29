@@ -268,8 +268,8 @@ dialog.task-card::backdrop { background: #51482b0d; }
   height: 25px;
   pointer-events: none;
 }
+.task-card-heading .task-icon { position: static; }
 .task-card .task-close {
-  position: static;
   width: 32px;
   height: 32px;
   border: 1px solid var(--control-pill-edge);
@@ -299,7 +299,7 @@ dialog.task-card::backdrop { background: #51482b0d; }
   visibility: hidden;
   pointer-events: none;
 }
-.task-card .task-close::after {
+.task-card-heading .task-icon::after {
   inset: calc(100% + 3px) 0 auto auto;
 }
 :is(.task-card .task-icon, .planner-icon-action):is(:hover, :focus-visible)::after { visibility: visible; }

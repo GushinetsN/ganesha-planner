@@ -145,6 +145,23 @@ test('the Today button loads a different ornament on hover and keyboard focus', 
   expect(await ornament()).not.toBe(hover);
 }, 30_000);
 
+test('a calendar task card fits horizontally with its action tooltips', async () => {
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const title = 'Задача из календаря';
+  await databaseClient.task.create({ data: { plannerId, title, date: new Date(date) } });
+
+  const page = await newPage();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await openPlanner(page);
+  await page.locator('.calendar-entry').getByText(title, { exact: true }).click();
+  const card = page.getByRole('dialog', { name: title, exact: true });
+
+  const horizontalOverflow = () => card.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth);
+  expect(await horizontalOverflow()).toBe(0);
+  await card.getByRole('button', { name: 'Редактировать задачу' }).hover();
+  expect(await horizontalOverflow()).toBe(0);
+}, 30_000);
+
 test('a narrow task editor gives date and time their own rows', async () => {
   for (const width of [710, 860]) {
     const page = await newPage();
