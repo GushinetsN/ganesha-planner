@@ -1940,6 +1940,46 @@ for (const { sectionName, collection, regionName, recordLabel } of primaryLists)
     }, 30_000);
   }
 
+  test.each(['neighbor', 'empty filtered list'])(`Escape from a remotely deleted editor returns to the %s in ${sectionName}`, async destination => {
+    const filtered = destination === 'empty filtered list';
+    await seedPrimaryList(collection, [
+      ...Array.from({ length: 25 }, (_, index) => 'Архив ' + index), 'Бета', 'Гамма',
+    ]);
+    const page = await newPage();
+    const other = await newPage();
+    await openPlanner(page);
+    await section(page, sectionName);
+    const list = page.getByRole('region', { name: regionName });
+    if (filtered) await page.getByRole('searchbox').fill('Бета');
+    const beta = page.locator('.records-index button').filter({ hasText: 'Бета' });
+    await beta.press('Enter');
+    const edit = page.getByRole('button', { name: 'Редактировать ' + recordLabel, exact: true });
+    const editor = page.getByRole('dialog', { name: 'Редактировать ' + recordLabel, exact: true });
+    await edit.press('Enter');
+    await editor.waitFor();
+    await page.keyboard.press('Escape');
+    await editor.waitFor({ state: 'hidden' });
+    expect(await edit.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    await page.keyboard.press('Enter');
+    await editor.waitFor();
+
+    await openPlanner(other);
+    await section(other, sectionName);
+    await other.getByRole('region', { name: regionName }).getByRole('button', { name: 'Бета', exact: true }).click();
+    await removeFromSection(other, action);
+    await returnToTab(page);
+    await beta.waitFor({ state: 'detached' });
+    await page.locator('.records-index .records-scroll').evaluate(region => { region.scrollTop = 0; });
+    await page.keyboard.press('Escape');
+    await editor.waitFor({ state: 'hidden' });
+
+    const target = filtered ? list : list.getByRole('button', { name: 'Гамма', pressed: true });
+    expect(await target.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+    expect(await isVisibleInScrollport(target, '.records-index .records-scroll')).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await page.getByRole('dialog').count()).toBe(0);
+  }, 30_000);
+
   if (collection === 'tasks') continue;
   test(`keyboard directory removal selects and focuses a visible neighbor or the empty list in ${sectionName}`, async () => {
     await seedPrimaryList(collection, ['Альфа', 'Бета', 'Гамма']);
@@ -1997,7 +2037,7 @@ for (const { sectionName, collection, regionName, recordLabel } of primaryLists)
   }, 30_000);
 }
 
-test('directory removal preserves focus returned to the search box', async () => {
+test.each(['Удалить', 'Редактировать'])('directory action %s preserves focus returned to the search box', async verb => {
   await seedPrimaryList('projects', ['Альфа', 'Бета']);
   const page = await newPage();
   await openPlanner(page);
@@ -2005,11 +2045,14 @@ test('directory removal preserves focus returned to the search box', async () =>
   const search = page.getByRole('searchbox');
   await search.focus();
   // Activation without moving DOM focus leaves search as the dialog's native return target.
-  await page.getByRole('button', { name: 'Удалить проект', exact: true }).dispatchEvent('click');
-  const dialog = page.getByRole('dialog', { name: 'Удалить проект «Альфа»?' });
-  await dialog.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+  await page.getByRole('button', { name: verb + ' проект', exact: true }).dispatchEvent('click');
+  const dialog = page.getByRole('dialog', { name: new RegExp(verb + ' проект') });
+  await dialog.waitFor();
+  if (verb === 'Удалить') {
+    await dialog.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+    await page.getByRole('heading', { name: 'Бета', exact: true }).waitFor();
+  } else await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
-  await page.getByRole('heading', { name: 'Бета', exact: true }).waitFor();
   expect(await search.evaluate(input => input.matches(':focus-visible'))).toBe(true);
 }, 30_000);
 
@@ -2568,8 +2611,11 @@ test('a directory edit conflict preserves the draft when its linked record was d
   await form.getByText('Запись удалена или недоступна.', { exact: true }).waitFor();
   expect(await form.getByLabel('Роль').inputValue()).toBe('Незавершённая правка');
   expect(await form.getByRole('button', { name: 'Сохранить' }).isDisabled()).toBe(true);
-  await form.getByRole('button', { name: 'Отмена', exact: true }).click();
-  await page.getByRole('button', { name: 'Выйти без сохранения' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Выйти без сохранения' }).press('Enter');
+  await form.waitFor({ state: 'hidden' });
+  const list = page.getByRole('region', { name: 'Список людей' });
+  expect(await list.evaluate(region => region.matches(':focus-visible'))).toBe(true);
 
   await section(page, 'Задачи');
   await page.getByRole('button', { name: 'Редактировать задачу', exact: true }).click();

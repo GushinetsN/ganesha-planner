@@ -131,7 +131,8 @@
     const noProject = related.querySelector('.tasks-no-project');
     let selectedTask = tasks.find(task => task.id === selection.task);
     let activeTag = selection.tag ?? '';
-    details.querySelector('.tasks-edit').addEventListener('click', () => editEntry('tasks', selectedTask));
+    details.querySelector('.tasks-edit').addEventListener('click', event =>
+      editEntry('tasks', selectedTask, event.currentTarget));
     details.querySelector('.tasks-delete').addEventListener('click', event =>
       removeEntry('tasks', selectedTask, event.currentTarget));
     ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.ownerId }));

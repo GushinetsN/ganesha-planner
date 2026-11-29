@@ -134,7 +134,8 @@
       collection: 'people', panel,
       editor: entryForm, trigger: root.querySelector('[aria-controls="people-entry"]'), onToggle: () => showDetails(selected),
     });
-    root.querySelector('.people-edit').addEventListener('click', () => editEntry('people', directory.get(selected)));
+    root.querySelector('.people-edit').addEventListener('click', event =>
+      editEntry('people', directory.get(selected), event.currentTarget));
     root.querySelector('.people-delete').addEventListener('click', event =>
       removeEntry('people', directory.get(selected), event.currentTarget));
 

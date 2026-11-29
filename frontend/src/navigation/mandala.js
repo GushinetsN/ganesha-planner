@@ -197,16 +197,24 @@
     return entries[0];
   }
 
-  function removeSectionEntry(collection, entry, trigger) {
+  function sectionEntryFocus(entry, trigger) {
     const panel = trigger.closest('.planner-records');
-    function restoreFocus(dialog) {
+    return dialog => {
       const active = document.activeElement;
       if (active !== trigger && active !== document.body && !dialog?.contains(active)) return;
       const list = panel.querySelector('.records-index .records-scroll');
       const target = panel.dataset.selectedRecord === entry.id
         ? trigger : list.querySelector('[aria-pressed="true"]') ?? list;
       target.focus();
-    }
+    };
+  }
+
+  function editSectionEntry(collection, entry, trigger) {
+    creation.openEdit(collection, entry, sectionEntryFocus(entry, trigger));
+  }
+
+  function removeSectionEntry(collection, entry, trigger) {
+    const restoreFocus = sectionEntryFocus(entry, trigger);
     creation.openRemoval(collection, entry, restoreFocus, restoreFocus);
   }
 
@@ -222,7 +230,7 @@
     currentSection = mountSection?.(sectionBody, {
       ...data.entries(), selection, navigate: navigateSection,
       mountInlineEntry: creation.mountInline, leaveDraft: creation.leaveDraft,
-      editEntry: creation.openEdit, removeEntry: removeSectionEntry, selectionAfterRemoval,
+      editEntry: editSectionEntry, removeEntry: removeSectionEntry, selectionAfterRemoval,
     });
     content.scrollTop = 0;
   }

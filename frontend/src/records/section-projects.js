@@ -158,7 +158,8 @@
       collection: 'projects', panel,
       editor: entryForm, trigger: root.querySelector('[aria-controls="projects-entry"]'), onToggle: showDetails,
     });
-    root.querySelector('.projects-edit').addEventListener('click', () => editEntry('projects', directory.get(activeProject)));
+    root.querySelector('.projects-edit').addEventListener('click', event =>
+      editEntry('projects', directory.get(activeProject), event.currentTarget));
     root.querySelector('.projects-delete').addEventListener('click', event =>
       removeEntry('projects', directory.get(activeProject), event.currentTarget));
     let preferred = selection.project;
