@@ -806,6 +806,230 @@ test('mandala creates linked records and the same task opens across the three vi
   expect(await desktop.locator(`.calendar-day[data-day="${date}"]`).getAttribute('aria-pressed')).toBe('true');
 }, 30_000);
 
+const longProjectTitle = 'Подготовка материалов и согласование программы конференции для участников и партнёров проекта осенью 2026 года';
+
+for (const { kind, sectionName, names, card, edit, remove } of [
+  {
+    kind: 'project', sectionName: 'Проекты',
+    names: ['Репетиции', longProjectTitle],
+    card: '.projects-detail-body', edit: 'Редактировать проект', remove: 'Удалить проект',
+  },
+  {
+    kind: 'person', sectionName: 'Люди',
+    names: ['Анна', 'Александра Константиновна Волконская-Кропоткина-Рождественская-Оболенская'],
+    card: '.people-profile', edit: 'Редактировать человека', remove: 'Удалить человека',
+  },
+] as const) {
+  test(`a ${kind} card keeps its full heading and actions at 320px`, async () => {
+    const phone = await newPage(true);
+    await phone.setViewportSize({ width: 320, height: 568 });
+    await openPlanner(phone);
+    for (const name of names) await createDirectoryEntry(phone, kind, name);
+    await section(phone, sectionName);
+
+    for (const name of names) {
+      await phone.locator('.records-index').getByRole('button', { name, exact: true }).tap();
+      const detail = phone.locator(card);
+      const heading = detail.getByRole('heading', { name, exact: true });
+      const overflow = await heading.evaluate((title, card) => {
+        const bounds = title.closest(card)!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        return Math.max(0, ...Array.from(range.getClientRects(), line => Math.max(
+          bounds.left - line.left, line.right - bounds.right,
+          bounds.top - line.top, line.bottom - bounds.bottom,
+        )));
+      }, card);
+      expect(overflow).toBeLessThanOrEqual(1);
+      const cardBounds = (await detail.boundingBox())!;
+      const createBounds = (await phone.getByRole('button', { name: 'Создать', exact: true }).boundingBox())!;
+      const relatedBounds = (await phone.locator('.records-related').boundingBox())!;
+      expect(cardBounds.y + cardBounds.height).toBeLessThanOrEqual(createBounds.y);
+      expect(createBounds.y + createBounds.height).toBeLessThanOrEqual(relatedBounds.y);
+      expect(await detail.evaluate(card => card.scrollWidth - card.clientWidth)).toBe(0);
+      expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+      await detail.getByRole('button', { name: edit, exact: true }).tap();
+      const editor = phone.getByRole('dialog', { name: edit, exact: true });
+      await editor.getByRole('button', { name: 'Отмена', exact: true }).tap();
+      await detail.getByRole('button', { name: remove, exact: true }).tap();
+      const confirm = phone.getByRole('dialog', { name: `${remove} «${name}»?`, exact: true });
+      await confirm.getByRole('button', { name: 'Отмена', exact: true }).tap();
+    }
+  }, 30_000);
+}
+
+for (const [width, height, title] of [
+  [740, 360, longProjectTitle], [844, 390, longProjectTitle], [691, 650, 'Ш'.repeat(120)],
+] as const) {
+  test(`a long project heading leaves its actions tappable at ${width}x${height}`, async () => {
+    const phone = await newPage(true);
+    await openPlanner(phone);
+    await createDirectoryEntry(phone, 'project', title);
+    await phone.setViewportSize({ width, height });
+    await section(phone, 'Проекты');
+    await phone.locator('.records-index').getByRole('button', { name: title, exact: true }).tap();
+
+    for (const [label, dialogName] of [
+      ['Редактировать проект', 'Редактировать проект'], ['Удалить проект', `Удалить проект «${title}»?`],
+    ]) {
+      const action = phone.getByRole('button', { name: label, exact: true });
+      expect(await action.evaluate(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })).toBe(true);
+      await action.tap();
+      const dialog = phone.getByRole('dialog', { name: dialogName, exact: true });
+      await dialog.getByRole('button', { name: 'Отмена', exact: true }).tap();
+    }
+  }, 30_000);
+}
+
+for (const { kind, sectionName, collection, field, firstName, nextName, card, edit } of [
+  {
+    kind: 'project', sectionName: 'Проекты', collection: 'projects', field: 'title',
+    firstName: longProjectTitle,
+    nextName: 'Разработка и обсуждение программы следующей конференции с участниками и партнёрами проекта',
+    card: '.projects-detail-body', edit: 'Редактировать проект',
+  },
+  {
+    kind: 'person', sectionName: 'Люди', collection: 'people', field: 'name',
+    firstName: 'Александра Константиновна Волконская-Кропоткина-Рождественская-Оболенская',
+    nextName: 'Екатерина Александровна Трубецкая-Салтыкова-Преображенская-Волконская',
+    card: '.people-profile', edit: 'Редактировать человека',
+  },
+] as const) {
+  test(`a ${kind} card preserves scroll for the same record and resets it for a different record`, async () => {
+    const phone = await newPage(true);
+    await phone.setViewportSize({ width: 740, height: 360 });
+    const previous = await seedLinks(firstName, firstName);
+    const next = await seedLinks(nextName, nextName);
+    const linkedTask = 'Связь новой записи';
+    await databaseClient.task.create({ data: {
+      plannerId: next.plannerId, title: linkedTask, projectId: next.project.id, ownerId: next.person.id,
+    } });
+
+    await openPlanner(phone);
+    await section(phone, sectionName);
+    const index = phone.locator('.records-index');
+    const detail = phone.locator(card);
+    const previousButton = index.getByRole('button', { name: firstName, exact: true });
+    await previousButton.tap();
+    const scrolled = await detail.evaluate(card => {
+      card.scrollTop = 100;
+      return card.scrollTop;
+    });
+    expect(scrolled).toBeGreaterThan(0);
+    await previousButton.tap();
+    expect(await detail.evaluate(card => card.scrollTop)).toBe(scrolled);
+
+    const refreshedName = `${firstName}!`;
+    const response = await phone.request.patch(new URL(`/api/${collection}/${previous[kind].id}`, server.url).href, {
+      headers: { 'If-Match': '"1"' }, data: { [field]: refreshedName },
+    });
+    expect(response.status()).toBe(200);
+    await returnToTab(phone);
+    await detail.getByRole('heading', { name: refreshedName, exact: true }).waitFor();
+    expect(await detail.evaluate(card => card.scrollTop)).toBe(scrolled);
+
+    await index.getByRole('button', { name: nextName, exact: true }).tap();
+    expect(await detail.evaluate(card => card.scrollTop)).toBe(0);
+    const heading = detail.getByRole('heading', { name: nextName, exact: true });
+    expect(await heading.evaluate(title => title.getBoundingClientRect().top <
+      title.closest('.records-core')!.getBoundingClientRect().bottom)).toBe(true);
+    await detail.getByRole('button', { name: edit, exact: true }).tap();
+    const editor = phone.getByRole('dialog', { name: edit, exact: true });
+    await editor.getByRole('button', { name: 'Отмена', exact: true }).tap();
+    await phone.locator('.records-related').getByRole('button', { name: new RegExp(linkedTask) }).tap();
+    await phone.getByRole('dialog', { name: linkedTask, exact: true }).waitFor();
+  }, 30_000);
+
+  test(`a mobile ${kind} card brought in by a deletion starts in view`, async () => {
+    const phone = await newPage(true);
+    const other = await newPage();
+    await phone.setViewportSize({ width: 320, height: 568 });
+    const previousName = 'А' + 'Ш'.repeat(119);
+    const remainingName = 'Б' + 'Щ'.repeat(119);
+    const description = 'Подробное описание записи для проверки прокрутки. '.repeat(20).trim();
+    const collectionUrl = new URL(`/api/${collection}`, server.url);
+    async function addRecord(name: string) {
+      const response = await phone.request.post(collectionUrl.href, {
+        data: { requestId: crypto.randomUUID(), [field]: name, description },
+      });
+      expect(response.status()).toBe(201);
+      return await response.json();
+    }
+    const previous = await addRecord(previousName);
+    const remaining = await addRecord(remainingName);
+    const linkedTask = 'Задача оставшейся записи';
+    const taskResponse = await phone.request.post(new URL('/api/tasks', server.url).href, {
+      data: {
+        requestId: crypto.randomUUID(), title: linkedTask,
+        [kind === 'project' ? 'projectId' : 'ownerId']: remaining.id,
+      },
+    });
+    expect(taskResponse.status()).toBe(201);
+
+    await Promise.all([openPlanner(phone), openPlanner(other)]);
+    await section(phone, sectionName);
+    await section(other, sectionName);
+    const panel = phone.locator('.planner-records');
+    const index = panel.locator('.records-index');
+    await index.getByRole('button', { name: previousName, exact: true }).tap();
+    const list = index.getByRole('region');
+    const initialTop = await panel.evaluate(panel => panel.scrollTop);
+    expect(await list.evaluate(list => {
+      list.scrollTop = 25;
+      return list.scrollTop;
+    })).toBeGreaterThan(0);
+    expect(await panel.evaluate(panel => panel.scrollTop)).toBe(initialTop);
+
+    const detail = panel.locator(card);
+    const copy = detail.locator('.records-copy');
+    const position = await copy.evaluate(copy => {
+      copy.scrollTop = 80;
+      return copy.scrollTop;
+    });
+    expect(position).toBeGreaterThan(0);
+    const panelPosition = await panel.evaluate(panel => {
+      panel.scrollTop = panel.scrollHeight;
+      return panel.scrollTop;
+    });
+    const distanceFromPanelTop = () => detail.evaluate(card => card.getBoundingClientRect().top -
+      card.closest('.planner-records')!.getBoundingClientRect().top);
+    expect(await distanceFromPanelTop()).toBeLessThan(-1);
+
+    const updatedDescription = `${description} Обновлено.`;
+    const update = await phone.request.patch(`${collectionUrl.href}/${previous.id}`, {
+      headers: { 'If-Match': `"${previous.version}"` }, data: { description: updatedDescription },
+    });
+    expect(update.status()).toBe(200);
+    await returnToTab(phone);
+    await copy.getByText(updatedDescription, { exact: true }).waitFor({ state: 'attached' });
+    expect(await panel.evaluate(panel => panel.scrollTop)).toBe(panelPosition);
+    expect(await copy.evaluate(copy => copy.scrollTop)).toBe(position);
+
+    await returnToTab(other);
+    await other.locator('.records-index').getByRole('button', { name: previousName, exact: true }).click();
+    await other.locator(card).getByText(updatedDescription, { exact: true }).waitFor({ state: 'attached' });
+    await removeFromSection(other, kind === 'project' ? 'Удалить проект' : 'Удалить человека');
+    await returnToTab(phone);
+    await detail.getByRole('heading', { name: remainingName, exact: true }).waitFor();
+    expect(Math.abs(await distanceFromPanelTop())).toBeLessThanOrEqual(1);
+    expect(await copy.evaluate(copy => copy.scrollTop)).toBe(0);
+    await detail.getByRole('button', { name: edit, exact: true }).tap();
+    const editor = phone.getByRole('dialog', { name: edit, exact: true });
+    await editor.getByRole('button', { name: 'Отмена', exact: true }).tap();
+    await panel.locator('.records-related').getByRole('button', { name: linkedTask }).tap();
+    const task = phone.getByRole('dialog', { name: linkedTask, exact: true });
+    await task.getByRole('button', { name: 'Закрыть карточку' }).tap();
+    const search = index.getByRole('searchbox');
+    await search.tap();
+    await search.fill(remainingName.slice(0, 1));
+    expect(await index.getByRole('button', { name: remainingName, exact: true }).count()).toBe(1);
+  }, 30_000);
+}
+
 test('task search and filters persist by ID and a taskless project shows zero results', async () => {
   const { plannerId, project, person } = await seedLinks();
   const empty = await databaseClient.project.create({

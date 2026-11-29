@@ -132,6 +132,7 @@
 
     let directory;
     let byProject;
+    const panel = root.querySelector('.planner-projects');
     const form = root.querySelector('.projects-controls');
     const query = form.elements.namedItem('query');
     const period = form.elements.namedItem('period');
@@ -141,7 +142,8 @@
     const details = root.querySelector('#projects-details');
     const detailTitle = details.querySelector('#projects-details-title');
     const detailBody = details.querySelector('.projects-detail-body');
-    const description = details.querySelector('.projects-description');
+    const copy = detailBody.querySelector('.records-copy');
+    const description = copy.querySelector('.projects-description');
     const related = root.querySelector('.records-related');
     const people = related.querySelector('.projects-people');
     const noPeople = related.querySelector('.projects-no-people');
@@ -152,7 +154,7 @@
     const entryForm = root.querySelector('#projects-entry');
     const entryPanel = entryForm.closest('.records-editor');
     const openNewEntry = mountInlineEntry({
-      collection: 'projects', panel: root.querySelector('.planner-projects'),
+      collection: 'projects', panel,
       editor: entryForm, trigger: root.querySelector('[aria-controls="projects-entry"]'), onToggle: showDetails,
     });
     root.querySelector('.projects-edit').addEventListener('click', () => editEntry('projects', directory.get(activeProject)));
@@ -175,6 +177,7 @@
     }
 
     function showProject(id) {
+      const selectionChanged = id !== activeProject;
       activeProject = id;
       const project = directory.get(id);
       showDetails();
@@ -198,6 +201,14 @@
         }));
       people.scrollTop = 0;
       renderAgenda();
+      if (selectionChanged) {
+        detailBody.scrollTop = 0;
+        copy.scrollTop = 0;
+        if (panel.scrollTop > 0) {
+          const hiddenAbove = panel.getBoundingClientRect().top - detailBody.getBoundingClientRect().top;
+          if (hiddenAbove > 0) panel.scrollTop -= Math.ceil(hiddenAbove);
+        }
+      }
     }
 
     function renderProjects({ keepSelection = false } = {}) {

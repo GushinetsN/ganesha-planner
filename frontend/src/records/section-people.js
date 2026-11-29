@@ -107,6 +107,7 @@
         </section>
       </div>`;
 
+    const panel = root.querySelector('.people-view');
     const form = root.querySelector('form');
     const query = form.elements.namedItem('query');
     const project = form.elements.namedItem('project');
@@ -117,7 +118,8 @@
     const profile = root.querySelector('.people-profile');
     const nameTitle = profile.querySelector('.people-name');
     const roleText = profile.querySelector('.people-role');
-    const description = profile.querySelector('.people-description');
+    const copy = profile.querySelector('.records-copy');
+    const description = copy.querySelector('.people-description');
     const related = root.querySelector('.records-related');
     const links = related.querySelector('.people-projects');
     const rows = related.querySelector('.people-related-tasks');
@@ -128,8 +130,8 @@
     const entryForm = root.querySelector('#people-entry');
     const entryPanel = entryForm.closest('.records-editor');
     const openNewEntry = mountInlineEntry({
-      collection: 'people', panel: root.querySelector('.people-view'),
-      editor: entryForm, trigger: root.querySelector('[aria-controls="people-entry"]'), onToggle: showDetails,
+      collection: 'people', panel,
+      editor: entryForm, trigger: root.querySelector('[aria-controls="people-entry"]'), onToggle: () => showDetails(selected),
     });
     root.querySelector('.people-edit').addEventListener('click', () => editEntry('people', directory.get(selected)));
     root.querySelector('.people-delete').addEventListener('click', () => removeEntry('people', directory.get(selected)));
@@ -140,7 +142,9 @@
       portrait.hidden = !avatar;
     }
 
-    function showDetails() {
+    function showDetails(id) {
+      const selectionChanged = id !== selected;
+      selected = id;
       const person = directory.get(selected);
       profile.hidden = !person;
       profile.inert = !entryPanel.hidden;
@@ -168,22 +172,29 @@
       rows.replaceChildren(...window.plannerSchedule(visibleTasks, today).map(task => taskRow(task, today)));
       rows.scrollTop = 0;
       noTasks.hidden = Boolean(visibleTasks.length);
+      if (selectionChanged) {
+        profile.scrollTop = 0;
+        copy.scrollTop = 0;
+        if (panel.scrollTop > 0) {
+          const hiddenAbove = panel.getBoundingClientRect().top - profile.getBoundingClientRect().top;
+          if (hiddenAbove > 0) panel.scrollTop -= Math.ceil(hiddenAbove);
+        }
+      }
     }
 
     function render({ keepSelection = false } = {}) {
       const search = normalize(query.value);
       const matches = [...directory.values()].filter(person => normalize(person.name).includes(search) &&
         (!project.value || assigned.get(person.id).some(task => task.projectId === project.value)));
-      if (!matches.some(person => person.id === selected) && !(keepSelection && directory.has(selected))) {
-        selected = matches[0]?.id;
-      }
+      const nextSelected = matches.some(person => person.id === selected) || (keepSelection && directory.has(selected))
+        ? selected : matches[0]?.id;
       list.replaceChildren(...matches.map(person => {
         const { row, button } = buttonRow(person.name, 'tasks-row people-name-row');
         const { id } = person;
         button.dataset.recordId = id;
         button.prepend(avatars.badge(person.name, person.avatar));
         button.setAttribute('aria-controls', 'people-details');
-        button.setAttribute('aria-pressed', String(id === selected));
+        button.setAttribute('aria-pressed', String(id === nextSelected));
         button.addEventListener('click', () => leaveDraft(() => {
           const currentButton = list.querySelector(`[data-record-id="${id}"]`);
           if (!currentButton) return;
@@ -191,8 +202,7 @@
           if (id === selected) return;
           list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
           currentButton.setAttribute('aria-pressed', 'true');
-          selected = id;
-          showDetails();
+          showDetails(id);
         }));
         return row;
       }));
@@ -202,7 +212,7 @@
         : search || project.value ? 'По этим условиям никого не найдено. Измените поиск или сбросьте фильтры.'
           : 'В ежедневнике пока нет людей.';
       listScroll.scrollTop = 0;
-      showDetails();
+      showDetails(nextSelected);
     }
 
     function refresh(entries, projectId = project.value) {
