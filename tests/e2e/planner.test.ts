@@ -123,6 +123,28 @@ test('initial API error can be retried and the snapshot ignores old browser data
   await page.getByText('В ежедневнике пока нет людей.').waitFor();
 }, 30_000);
 
+test('the Today button loads a different ornament on hover and keyboard focus', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const todayButton = page.getByRole('button', { name: 'Сегодня', exact: true });
+  const ornament = async () => {
+    const image = await todayButton.evaluate(button => getComputedStyle(button, '::after').backgroundImage);
+    const url = new URL(image.slice(5, -2));
+    expect({ path: url.pathname, status: (await page.request.get(url.href)).status() }).toEqual({
+      path: '/assets/control-rosette.svg', status: 200,
+    });
+    expect(url.hash).toMatch(/^#ornament-[1-5]$/);
+    return url.hash;
+  };
+
+  await todayButton.hover();
+  const hover = await ornament();
+  await page.mouse.move(0, 0);
+  await page.getByRole('button', { name: 'Следующий месяц', exact: true }).press('Tab');
+  expect(await todayButton.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await ornament()).not.toBe(hover);
+}, 30_000);
+
 test('a narrow task editor gives date and time their own rows', async () => {
   for (const width of [710, 860]) {
     const page = await newPage();
