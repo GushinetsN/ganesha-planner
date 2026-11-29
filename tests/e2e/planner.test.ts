@@ -1803,9 +1803,9 @@ test('keeps a task section tag focused across refresh and returns to the task wh
 }, 30_000);
 
 const primaryLists = [
-  { sectionName: 'Задачи', collection: 'tasks', regionName: 'Список задач', field: 'title' },
-  { sectionName: 'Проекты', collection: 'projects', regionName: 'Список проектов', field: 'title' },
-  { sectionName: 'Люди', collection: 'people', regionName: 'Список людей', field: 'name' },
+  { sectionName: 'Задачи', collection: 'tasks', regionName: 'Список задач', field: 'title', recordLabel: 'задачу' },
+  { sectionName: 'Проекты', collection: 'projects', regionName: 'Список проектов', field: 'title', recordLabel: 'проект' },
+  { sectionName: 'Люди', collection: 'people', regionName: 'Список людей', field: 'name', recordLabel: 'человека' },
 ] as const;
 
 async function seedPrimaryList(collection: typeof primaryLists[number]['collection'], names: string[]) {
@@ -1827,6 +1827,116 @@ async function wheelDown(page: Page, list: Locator) {
   await page.waitForFunction(element => element.scrollTop > 500, await list.elementHandle());
   return list.evaluate(element => element.scrollTop);
 }
+
+for (const { sectionName, collection, regionName, recordLabel } of primaryLists) {
+  const action = 'Удалить ' + recordLabel;
+  for (const empty of [false, true]) {
+    const destination = empty ? 'empty filtered list' : 'neighbor';
+    test.each(['Удалить', 'Редактировать'])(`remote removal with %s focused moves to the ${destination} in ${sectionName}`, async verb => {
+      await seedPrimaryList(collection, [
+        ...Array.from({ length: 25 }, (_, index) => 'Архив ' + index), 'Бета', 'Гамма',
+      ]);
+      const page = await newPage();
+      const other = await newPage();
+      await openPlanner(page);
+      await section(page, sectionName);
+      const list = page.getByRole('region', { name: regionName });
+      const selected = list.getByRole('button', { name: 'Бета', exact: true });
+      if (empty) await page.getByRole('searchbox').fill('Бета');
+      await selected.press('Enter');
+      const trigger = page.getByRole('button', { name: verb + ' ' + recordLabel, exact: true });
+      await trigger.focus();
+      expect(await trigger.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+      await list.evaluate(region => { region.scrollTop = 0; });
+
+      await openPlanner(other);
+      await section(other, sectionName);
+      await other.getByRole('region', { name: regionName }).getByRole('button', { name: 'Бета', exact: true }).click();
+      await removeFromSection(other, action);
+      await returnToTab(page);
+      await selected.waitFor({ state: 'detached' });
+
+      const target = empty ? list : list.getByRole('button', { name: 'Гамма', pressed: true });
+      const focused = await target.evaluate(element => element.matches(':focus-visible'));
+      await page.keyboard.press('Enter');
+      expect(await page.getByRole('dialog').count()).toBe(0);
+      expect(focused).toBe(true);
+      expect(await isVisibleInScrollport(target, '.records-index .records-scroll')).toBe(true);
+    }, 30_000);
+  }
+
+  if (collection === 'tasks') continue;
+  test(`keyboard directory removal selects and focuses a visible neighbor or the empty list in ${sectionName}`, async () => {
+    await seedPrimaryList(collection, ['Альфа', 'Бета', 'Гамма']);
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, sectionName);
+    const list = page.getByRole('region', { name: regionName });
+    const remove = page.getByRole('button', { name: action, exact: true });
+    const dialog = page.getByRole('dialog', { name: new RegExp(action) });
+    await list.getByRole('button', { name: 'Бета' }).press('Enter');
+    await remove.press('Enter');
+    await dialog.getByRole('button', { name: 'Отмена' }).press('Enter');
+    expect(await remove.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+
+    for (const [removed, neighbor] of [['Бета', 'Гамма'], ['Гамма', 'Альфа'], ['Альфа', '']]) {
+      await page.getByRole('heading', { name: removed, exact: true }).waitFor();
+      await remove.press('Enter');
+      await dialog.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+      await dialog.waitFor({ state: 'hidden' });
+      const target = neighbor ? list.getByRole('button', { name: neighbor, exact: true }) : list;
+      expect(await target.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+      if (neighbor) expect(await target.getAttribute('aria-pressed')).toBe('true');
+      expect(await isVisibleInScrollport(target, '.records-index .records-scroll')).toBe(true);
+      await page.keyboard.press('Enter');
+      expect(await dialog.count()).toBe(0);
+    }
+    expect(await list.getByRole('button').count()).toBe(0);
+  }, 30_000);
+
+  test(`directory removal conflict returns focus to the latest visible neighbor in ${sectionName}`, async () => {
+    const [, removed] = await seedPrimaryList(collection, ['Альфа', 'Бета', 'Дельта']);
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, sectionName);
+    const list = page.getByRole('region', { name: regionName });
+    await list.getByRole('button', { name: removed.name }).press('Enter');
+    await page.getByRole('button', { name: action, exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: new RegExp(action) });
+    await seedPrimaryList(collection, ['Гамма']);
+    await returnToTab(page);
+    await page.locator('.records-index').getByText('Гамма', { exact: true }).waitFor({ state: 'attached' });
+    const url = new URL(`/api/${collection}/${removed.id}`, server.url).href;
+    expect((await page.request.delete(url, { headers: { 'If-Match': '"1"' } })).status()).toBe(204);
+    const rejected = page.waitForResponse(url);
+    await dialog.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+    expect((await rejected).status()).toBe(412);
+    await dialog.getByRole('alert').waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    const neighbor = list.getByRole('button', { name: 'Гамма', exact: true });
+    expect(await neighbor.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    expect(await neighbor.getAttribute('aria-pressed')).toBe('true');
+    await page.keyboard.press('Enter');
+    expect(await dialog.count()).toBe(0);
+  }, 30_000);
+}
+
+test('directory removal preserves focus returned to the search box', async () => {
+  await seedPrimaryList('projects', ['Альфа', 'Бета']);
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Проекты');
+  const search = page.getByRole('searchbox');
+  await search.focus();
+  // Activation without moving DOM focus leaves search as the dialog's native return target.
+  await page.getByRole('button', { name: 'Удалить проект', exact: true }).dispatchEvent('click');
+  const dialog = page.getByRole('dialog', { name: 'Удалить проект «Альфа»?' });
+  await dialog.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: 'Бета', exact: true }).waitFor();
+  expect(await search.evaluate(input => input.matches(':focus-visible'))).toBe(true);
+}, 30_000);
 
 for (const { sectionName, collection, regionName, field } of primaryLists) {
   test(`keeps a main list row visible after it moves down in ${sectionName}`, async () => {

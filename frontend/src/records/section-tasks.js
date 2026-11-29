@@ -20,7 +20,8 @@
 
   window.plannerSections ??= {};
   window.plannerSections.tasks = (root, {
-    tasks, people, projects, today, selection = {}, navigate, mountInlineEntry, leaveDraft, editEntry, removeEntry,
+    tasks, people, projects, today, selection = {}, navigate, mountInlineEntry, leaveDraft, editEntry,
+    removeEntry, selectionAfterRemoval,
   }) => {
     root.innerHTML = `
       <div class="planner-tasks planner-records">
@@ -58,11 +59,11 @@
           <div class="records-core tasks-detail-body" hidden>
             <header class="records-card-heading">
               <h2 class="records-title tasks-detail-title" aria-live="polite"></h2>
-              <div class="planner-card-actions" role="group" aria-label="Действия с задачей">
-                <button class="planner-icon-action records-card-action tasks-edit" type="button" aria-label="Редактировать задачу" aria-haspopup="dialog">
+              <div class="planner-card-actions" role="group" aria-label="Действия с задачей" data-refresh-focus="data-action-id">
+                <button class="planner-icon-action records-card-action tasks-edit" type="button" aria-label="Редактировать задачу" aria-haspopup="dialog" data-action-id="edit">
                   <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
                 </button>
-                <button class="planner-icon-action records-card-action tasks-delete" type="button" aria-label="Удалить задачу" aria-haspopup="dialog">
+                <button class="planner-icon-action records-card-action tasks-delete" type="button" aria-label="Удалить задачу" aria-haspopup="dialog" data-action-id="delete">
                   <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
                 </button>
               </div>
@@ -131,17 +132,8 @@
     let selectedTask = tasks.find(task => task.id === selection.task);
     let activeTag = selection.tag ?? '';
     details.querySelector('.tasks-edit').addEventListener('click', () => editEntry('tasks', selectedTask));
-    const removeButton = details.querySelector('.tasks-delete');
-    removeButton.addEventListener('click', () => {
-      const taskId = selectedTask.id;
-      function restoreFocus(dialog) {
-        const active = document.activeElement;
-        if (active !== removeButton && active !== document.body && !dialog?.contains(active)) return;
-        const target = selectedTask?.id === taskId ? removeButton : list.querySelector('[aria-pressed="true"]') ?? scroll;
-        target.focus();
-      }
-      removeEntry('tasks', selectedTask, restoreFocus, restoreFocus);
-    });
+    details.querySelector('.tasks-delete').addEventListener('click', event =>
+      removeEntry('tasks', selectedTask, event.currentTarget));
     ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.ownerId }));
     projectLink.addEventListener('click', () => navigate('projects', { project: selectedTask.projectId }));
     const openNewEntry = mountInlineEntry({
@@ -238,20 +230,6 @@
       return row;
     }
 
-    function selectionAfterRemoval(entries) {
-      const removedRow = list.querySelector('[aria-pressed="true"]')?.parentElement;
-      if (removedRow) {
-        const remaining = new Map(entries.map(task => [task.id, task]));
-        for (const side of ['nextElementSibling', 'previousElementSibling']) {
-          for (let row = removedRow[side]; row; row = row[side]) {
-            const task = remaining.get(row.firstElementChild.dataset.taskId);
-            if (task) return task;
-          }
-        }
-      }
-      return entries[0];
-    }
-
     function render({ keepSelection = false } = {}) {
       const queryText = normalize(query.value);
       const tagsOnly = queryText.startsWith('#');
@@ -261,7 +239,7 @@
         (!exactTag || (task.tags ?? []).some(tag => tagKey(tag) === exactTag)) &&
         (!person.value || task.ownerId === person.value) && (!project.value || task.projectId === project.value));
       const entries = window.plannerSchedule(matches, today, view.value);
-      if (keepSelection) selectedTask ??= selectionAfterRemoval(entries);
+      if (keepSelection) selectedTask ??= selectionAfterRemoval(list, entries);
       else if (!entries.includes(selectedTask)) selectedTask = entries[0];
       list.replaceChildren(...entries.map(taskRow));
       showDetails();

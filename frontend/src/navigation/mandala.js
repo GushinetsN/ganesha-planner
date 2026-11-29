@@ -183,6 +183,33 @@
     }
   }
 
+  function selectionAfterRemoval(list, entries) {
+    const removedRow = list.querySelector('[aria-pressed="true"]')?.parentElement;
+    if (removedRow) {
+      const remaining = new Map(entries.map(entry => [entry.id, entry]));
+      for (const side of ['nextElementSibling', 'previousElementSibling']) {
+        for (let row = removedRow[side]; row; row = row[side]) {
+          const entry = remaining.get(row.firstElementChild.getAttribute(list.dataset.refreshFocus));
+          if (entry) return entry;
+        }
+      }
+    }
+    return entries[0];
+  }
+
+  function removeSectionEntry(collection, entry, trigger) {
+    const panel = trigger.closest('.planner-records');
+    function restoreFocus(dialog) {
+      const active = document.activeElement;
+      if (active !== trigger && active !== document.body && !dialog?.contains(active)) return;
+      const list = panel.querySelector('.records-index .records-scroll');
+      const target = panel.dataset.selectedRecord === entry.id
+        ? trigger : list.querySelector('[aria-pressed="true"]') ?? list;
+      target.focus();
+    }
+    creation.openRemoval(collection, entry, restoreFocus, restoreFocus);
+  }
+
   function renderSection(button, selection = {}) {
     const name = button.dataset.section;
     section.dataset.section = name;
@@ -195,7 +222,7 @@
     currentSection = mountSection?.(sectionBody, {
       ...data.entries(), selection, navigate: navigateSection,
       mountInlineEntry: creation.mountInline, leaveDraft: creation.leaveDraft,
-      editEntry: creation.openEdit, removeEntry: creation.openRemoval,
+      editEntry: creation.openEdit, removeEntry: removeSectionEntry, selectionAfterRemoval,
     });
     content.scrollTop = 0;
   }
@@ -281,10 +308,10 @@
     return () => {
       const focused = document.activeElement;
       if (focused !== document.body && focused !== active) return;
-      if (focused === active && active.isConnected && !active.closest('[hidden], [inert]')) return;
+      const sameContext = isMainList || panel.dataset.selectedRecord === record;
+      if (sameContext && focused === active && active.isConnected && !active.closest('[hidden], [inert]')) return;
 
-      const matches = isMainList || panel.dataset.selectedRecord === record
-        ? list.querySelectorAll(matchSelector) : [];
+      const matches = sameContext ? list.querySelectorAll(matchSelector) : [];
       let target = matches[occurrence] ?? matches[0];
       if (!target && isMainList) {
         const rows = list.querySelectorAll(buttonSelector);

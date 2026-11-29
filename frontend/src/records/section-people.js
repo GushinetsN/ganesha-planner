@@ -43,7 +43,8 @@
 
   window.plannerSections ??= {};
   window.plannerSections.people = (root, {
-    tasks, people, projects, today, selection = {}, navigate, leaveDraft, mountInlineEntry, editEntry, removeEntry,
+    tasks, people, projects, today, selection = {}, navigate, leaveDraft, mountInlineEntry, editEntry,
+    removeEntry, selectionAfterRemoval,
   }) => {
     let directory;
     let assigned;
@@ -68,11 +69,11 @@
             <div class="people-portrait" aria-hidden="true" hidden><img alt=""></div>
             <header class="records-card-heading">
               <h2 class="records-title people-name" aria-live="polite"></h2>
-              <div class="planner-card-actions" role="group" aria-label="Действия с записью">
-                <button class="planner-icon-action records-card-action people-edit" type="button" aria-label="Редактировать человека" aria-haspopup="dialog">
+              <div class="planner-card-actions" role="group" aria-label="Действия с записью" data-refresh-focus="data-action-id">
+                <button class="planner-icon-action records-card-action people-edit" type="button" aria-label="Редактировать человека" aria-haspopup="dialog" data-action-id="edit">
                   <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
                 </button>
-                <button class="planner-icon-action records-card-action people-delete" type="button" aria-label="Удалить человека" aria-haspopup="dialog">
+                <button class="planner-icon-action records-card-action people-delete" type="button" aria-label="Удалить человека" aria-haspopup="dialog" data-action-id="delete">
                   <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
                 </button>
               </div>
@@ -134,7 +135,8 @@
       editor: entryForm, trigger: root.querySelector('[aria-controls="people-entry"]'), onToggle: () => showDetails(selected),
     });
     root.querySelector('.people-edit').addEventListener('click', () => editEntry('people', directory.get(selected)));
-    root.querySelector('.people-delete').addEventListener('click', () => removeEntry('people', directory.get(selected)));
+    root.querySelector('.people-delete').addEventListener('click', event =>
+      removeEntry('people', directory.get(selected), event.currentTarget));
 
     function showPortrait(avatar) {
       if (avatar) portraitImage.src = avatars.source(avatar);
@@ -188,8 +190,9 @@
       const search = normalize(query.value);
       const matches = [...directory.values()].filter(person => normalize(person.name).includes(search) &&
         (!project.value || assigned.get(person.id).some(task => task.projectId === project.value)));
-      const nextSelected = matches.some(person => person.id === selected) || (keepSelection && directory.has(selected))
-        ? selected : matches[0]?.id;
+      const nextSelected = keepSelection
+        ? (directory.get(selected) ?? selectionAfterRemoval(list, matches))?.id
+        : matches.find(person => person.id === selected)?.id ?? matches[0]?.id;
       list.replaceChildren(...matches.map(person => {
         const { row, button } = buttonRow(person.name, 'tasks-row people-name-row');
         const { id } = person;

@@ -63,7 +63,8 @@
 
   window.plannerSections ??= {};
   window.plannerSections.projects = (root, {
-    tasks, projects, today, selection = {}, navigate, leaveDraft, mountInlineEntry, editEntry, removeEntry,
+    tasks, projects, today, selection = {}, navigate, leaveDraft, mountInlineEntry, editEntry,
+    removeEntry, selectionAfterRemoval,
   }) => {
     root.innerHTML = `
       <div class="planner-projects planner-records">
@@ -82,11 +83,11 @@
             <div class="records-core projects-detail-body" hidden>
               <header class="records-card-heading">
                 <h2 class="records-title" id="projects-details-title" aria-live="polite"></h2>
-                <div class="planner-card-actions" role="group" aria-label="Действия с записью">
-                  <button class="planner-icon-action records-card-action projects-edit" type="button" aria-label="Редактировать проект" aria-haspopup="dialog">
+                <div class="planner-card-actions" role="group" aria-label="Действия с записью" data-refresh-focus="data-action-id">
+                  <button class="planner-icon-action records-card-action projects-edit" type="button" aria-label="Редактировать проект" aria-haspopup="dialog" data-action-id="edit">
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
                   </button>
-                  <button class="planner-icon-action records-card-action projects-delete" type="button" aria-label="Удалить проект" aria-haspopup="dialog">
+                  <button class="planner-icon-action records-card-action projects-delete" type="button" aria-label="Удалить проект" aria-haspopup="dialog" data-action-id="delete">
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-delete"/></svg>
                   </button>
                 </div>
@@ -158,7 +159,8 @@
       editor: entryForm, trigger: root.querySelector('[aria-controls="projects-entry"]'), onToggle: showDetails,
     });
     root.querySelector('.projects-edit').addEventListener('click', () => editEntry('projects', directory.get(activeProject)));
-    root.querySelector('.projects-delete').addEventListener('click', () => removeEntry('projects', directory.get(activeProject)));
+    root.querySelector('.projects-delete').addEventListener('click', event =>
+      removeEntry('projects', directory.get(activeProject), event.currentTarget));
     let preferred = selection.project;
     let activeProject;
 
@@ -216,8 +218,9 @@
     function renderProjects({ keepSelection = false } = {}) {
       const search = normalize(query.value);
       const matches = [...directory.values()].filter(project => normalize(project.name).includes(search));
-      const selected = matches.some(project => project.id === preferred) || (keepSelection && directory.has(preferred))
-        ? preferred : matches[0]?.id;
+      const selected = keepSelection
+        ? (directory.get(preferred) ?? selectionAfterRemoval(list, matches))?.id
+        : matches.find(project => project.id === preferred)?.id ?? matches[0]?.id;
       list.replaceChildren(...matches.map(({ id, name }) => {
         const choice = button('projects-choice', name);
         const indicator = icon('direction');
