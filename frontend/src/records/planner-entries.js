@@ -440,7 +440,7 @@
       });
     }
 
-    function openRemoval(collection, entry) {
+    function openRemoval(collection, entry, onRemoved) {
       if (!canChangeEntry(collection)) return;
       leaveDraft(() => {
         const form = removalTemplate.content.firstElementChild.cloneNode(true);
@@ -463,6 +463,7 @@
           try {
             await window.plannerData.writeRecord(collection, undefined, expected);
             dialog.close();
+            onRemoved?.(dialog);
             notify(caption.removed);
           } catch (problem) {
             error.textContent = problem.message;

@@ -131,7 +131,12 @@
     let selectedTask = tasks.find(task => task.id === selection.task);
     let activeTag = selection.tag ?? '';
     details.querySelector('.tasks-edit').addEventListener('click', () => editEntry('tasks', selectedTask));
-    details.querySelector('.tasks-delete').addEventListener('click', () => removeEntry('tasks', selectedTask));
+    const removeButton = details.querySelector('.tasks-delete');
+    removeButton.addEventListener('click', () => removeEntry('tasks', selectedTask, dialog => {
+      const active = document.activeElement;
+      if (active !== removeButton && active !== document.body && !dialog.contains(active)) return;
+      (list.querySelector('[aria-pressed="true"]') ?? scroll).focus();
+    }));
     ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.ownerId }));
     projectLink.addEventListener('click', () => navigate('projects', { project: selectedTask.projectId }));
     const openNewEntry = mountInlineEntry({
@@ -228,6 +233,20 @@
       return row;
     }
 
+    function selectionAfterRemoval(entries) {
+      const removedRow = list.querySelector('[aria-pressed="true"]')?.parentElement;
+      if (removedRow) {
+        const remaining = new Map(entries.map(task => [task.id, task]));
+        for (const side of ['nextElementSibling', 'previousElementSibling']) {
+          for (let row = removedRow[side]; row; row = row[side]) {
+            const task = remaining.get(row.firstElementChild.dataset.taskId);
+            if (task) return task;
+          }
+        }
+      }
+      return entries[0];
+    }
+
     function render({ keepSelection = false } = {}) {
       const queryText = normalize(query.value);
       const tagsOnly = queryText.startsWith('#');
@@ -237,7 +256,8 @@
         (!exactTag || (task.tags ?? []).some(tag => tagKey(tag) === exactTag)) &&
         (!person.value || task.ownerId === person.value) && (!project.value || task.projectId === project.value));
       const entries = window.plannerSchedule(matches, today, view.value);
-      if (!entries.includes(selectedTask) && !(keepSelection && selectedTask)) selectedTask = entries[0];
+      if (keepSelection) selectedTask ??= selectionAfterRemoval(entries);
+      else if (!entries.includes(selectedTask)) selectedTask = entries[0];
       list.replaceChildren(...entries.map(taskRow));
       showDetails();
       const count = entries.length;

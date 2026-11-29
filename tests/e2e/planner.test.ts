@@ -813,6 +813,120 @@ test('task editor discards only after confirmation and confirmed delete clears v
   expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(0);
 }, 30_000);
 
+for (const last of [false, true]) {
+  test(`keyboard task removal returns focus to the ${last ? 'empty list' : 'selected row'}`, async () => {
+    await seedPrimaryList('tasks', last ? ['Бета'] : ['Альфа', 'Бета', 'Гамма']);
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, 'Задачи');
+    const list = page.getByRole('region', { name: 'Список задач' });
+    const remove = page.getByRole('button', { name: 'Удалить задачу', exact: true });
+    await list.focus();
+    await page.keyboard.press('Tab');
+    if (!last) await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { name: 'Бета' }).waitFor();
+    if (!last) await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    expect(await remove.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Удалить задачу «Бета»?' });
+    await dialog.waitFor();
+    await page.keyboard.press('Enter'); // Отмена
+    await dialog.waitFor({ state: 'hidden' });
+    expect(await remove.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+
+    await page.keyboard.press('Enter');
+    await dialog.waitFor();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter'); // Удалить
+    await dialog.waitFor({ state: 'hidden' });
+    expect(await list.getByRole('button', { name: 'Бета' }).count()).toBe(0);
+    const target = last ? list : list.getByRole('button', { name: 'Гамма' });
+    if (!last) expect(await target.getAttribute('aria-pressed')).toBe('true');
+    expect(await target.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+    expect(await isVisibleInScrollport(target, '.tasks-scroll')).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await page.getByRole('dialog', { name: /Удалить задачу/ }).count()).toBe(0);
+    expect(await databaseClient.task.count()).toBe(last ? 0 : 2);
+  }, 30_000);
+}
+
+test('task removal keeps a neighboring filtered row visible and handles its disappearance', async () => {
+  const titles = Array.from({ length: 30 }, (_, index) => 'Дело ' + String(index + 1).padStart(2, '0'));
+  const records = await seedPrimaryList('tasks', ['Архив', ...titles]);
+  const page = await newPage();
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  await page.getByRole('searchbox').fill('Дело');
+  const list = page.getByRole('region', { name: 'Список задач' });
+  const row = (name: string) => list.getByRole('button', { name, exact: true });
+  const remove = page.getByRole('button', { name: 'Удалить задачу', exact: true });
+  const dialog = page.getByRole('dialog', { name: /Удалить задачу/ });
+  const confirm = dialog.getByRole('button', { name: 'Удалить', exact: true });
+  await row('Дело 30').press('Enter');
+  await remove.press('Enter');
+  await confirm.press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  expect(await row('Дело 29').getAttribute('aria-pressed')).toBe('true');
+  expect(await row('Дело 29').evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await isVisibleInScrollport(row('Дело 29'), '.tasks-scroll')).toBe(true);
+
+  await remove.press('Enter');
+  const neighbor = records.find(record => record.name === 'Дело 28')!;
+  expect((await page.request.delete(new URL('/api/tasks/' + neighbor.id, server.url).href, {
+    headers: { 'If-Match': '"1"' },
+  })).status()).toBe(204);
+  await returnToTab(page);
+  await page.locator(`.tasks-list [data-task-id="${neighbor.id}"]`).waitFor({ state: 'detached' });
+  const cancel = dialog.getByRole('button', { name: 'Отмена' });
+  expect(await cancel.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  await confirm.press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  const selected = list.getByRole('button', { pressed: true });
+  expect(await selected.innerText()).toBe('Дело 27');
+  expect(await selected.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await isVisibleInScrollport(selected, '.tasks-scroll')).toBe(true);
+  expect(await list.getByRole('button').count()).toBe(27);
+}, 30_000);
+
+for (const change of ['removed', 'renamed', 'inserted'] as const) {
+  test(`task removal follows the updated visible order after a neighbor is ${change}`, async () => {
+    const records = await seedPrimaryList('tasks', ['Альфа', 'Бета', 'Гамма', 'Дельта', 'Эпсилон']);
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, 'Задачи');
+    const list = page.getByRole('region', { name: 'Список задач' });
+    await list.getByRole('button', { name: 'Гамма' }).press('Enter');
+    await page.getByRole('button', { name: 'Удалить задачу', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Удалить задачу «Гамма»?' });
+    await dialog.waitFor();
+
+    const original = records.find(record => record.name === 'Дельта')!;
+    const url = new URL('/api/tasks/' + original.id, server.url).href;
+    const headers = { 'If-Match': '"1"' };
+    if (change === 'removed') {
+      expect((await page.request.delete(url, { headers })).status()).toBe(204);
+    } else if (change === 'renamed') {
+      expect((await page.request.patch(url, { headers, data: { title: 'Январь' } })).status()).toBe(200);
+    } else {
+      await seedPrimaryList('tasks', ['Гамма 2']);
+    }
+    await returnToTab(page);
+    const rows = page.locator('.tasks-list');
+    if (change === 'inserted') await rows.getByText('Гамма 2', { exact: true }).waitFor({ state: 'attached' });
+    else await rows.getByText('Дельта', { exact: true }).waitFor({ state: 'detached' });
+    await dialog.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+    await dialog.waitFor({ state: 'hidden' });
+    const selected = list.getByRole('button', { pressed: true });
+    expect(await selected.innerText()).toBe(change === 'inserted' ? 'Гамма 2' : 'Эпсилон');
+    expect(await selected.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  }, 30_000);
+}
+
 for (const changedElsewhere of [false, true]) {
   test(changedElsewhere ? 'a delayed 412 cannot restore a task removed by a newer snapshot'
     : 'a delayed PATCH cannot restore a task removed by a newer snapshot', async () => {
