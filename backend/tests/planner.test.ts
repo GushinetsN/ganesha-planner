@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import {
   apiErrorSchema, creationDeletedSchema, personConflictSchema, plannerSnapshotSchema, projectConflictSchema,
-  taskConflictSchema, taskSchema,
+  taskConflictSchema, taskSchema, type PlannerSnapshot,
 } from '@ganesha-planner/contracts';
 import { createApp } from '../src/app';
 import { createDatabase } from '../src/db/client';
@@ -273,6 +273,59 @@ async function addDirectory(kind: Directory, fields: Record<string, unknown>): P
   expect(response.status).toBe(201);
   return await response.json();
 }
+
+const savedTextFields = [
+  ['tasks', 'title', 'invalid_task'],
+  ['tasks', 'description', 'invalid_task'],
+  ['projects', 'title', 'invalid_directory'],
+  ['projects', 'description', 'invalid_directory'],
+  ['people', 'name', 'invalid_directory'],
+  ['people', 'description', 'invalid_directory'],
+  ['people', 'role', 'invalid_directory'],
+] as const;
+
+test.each(savedTextFields)('POST /api/%s rejects a NUL in %s and allows a corrected retry', async (kind, field, code) => {
+  const label = 'Создание записи: ' + field;
+  const body = { requestId: crypto.randomUUID(), ...(kind === 'people' ? { name: label } : { title: label }) };
+  const post = (value: string) => kind === 'tasks'
+    ? postTask({ ...body, [field]: value })
+    : directoryRequest(kind, { ...body, [field]: value });
+  const before = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+
+  const invalid = await post('A\0B');
+  expect(invalid.status).toBe(422);
+  expect(apiErrorSchema.parse(await invalid.json()).error.code).toBe(code);
+  const after = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(after[kind]).toEqual(before[kind]);
+
+  const text = String.raw`Создание A\u0000B`;
+  const corrected = await post(text);
+  expect(corrected.status).toBe(201);
+  expect(await corrected.json()).toMatchObject({ [field]: text, version: 1 });
+});
+
+test.each(savedTextFields)('PATCH /api/%s rejects a NUL in %s and preserves the version for retry', async (kind, field, code) => {
+  const label = 'Изменение записи: ' + field;
+  const created = kind === 'tasks'
+    ? await postTask({ requestId: crypto.randomUUID(), title: label })
+    : await directoryRequest(kind, { requestId: crypto.randomUUID(), [kind === 'people' ? 'name' : 'title']: label });
+  expect(created.status).toBe(201);
+  const record: PlannerSnapshot[typeof kind][number] = await created.json();
+  const patch = (value: string) => kind === 'tasks'
+    ? changeTask(record.id, record.version, { [field]: value })
+    : directoryRequest(kind, { [field]: value }, record);
+
+  const invalid = await patch('A\0B');
+  expect(invalid.status).toBe(422);
+  expect(apiErrorSchema.parse(await invalid.json()).error.code).toBe(code);
+  const snapshot = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
+  expect(snapshot[kind].find(entry => entry.id === record.id)).toEqual(record);
+
+  const text = String.raw`Изменение A\u0000B`;
+  const corrected = await patch(text);
+  expect(corrected.status).toBe(200);
+  expect(await corrected.json()).toEqual({ ...record, [field]: text, version: 2 });
+});
 
 test('directories normalize names independently and retry concurrent creates by UUID', async () => {
   const label = 'Ёлка';

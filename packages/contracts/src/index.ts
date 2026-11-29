@@ -69,14 +69,18 @@ export const versionTagSchema = z.string().regex(/^"[1-9][0-9]*"$/)
   .transform(value => Number(value.slice(1, -1)))
   .pipe(z.int().max(2147483647));
 
+const hasNoNul = (value: string) => !value.includes('\0');
+
 const taskFields = z.object({
   title: z.string({ error: 'Укажите название задачи.' }).trim()
-    .min(1, 'Укажите название задачи.').max(120, 'В названии должно быть не более 120 символов.'),
-  description: z.string().trim().max(1200, 'В описании должно быть не более 1200 символов.'),
+    .min(1, 'Укажите название задачи.').max(120, 'В названии должно быть не более 120 символов.')
+    .refine(hasNoNul, 'Уберите нулевой символ из названия задачи.'),
+  description: z.string().trim().max(1200, 'В описании должно быть не более 1200 символов.')
+    .refine(hasNoNul, 'Уберите нулевой символ из описания.'),
   date: localDateSchema.nullable(),
   time: localTimeSchema.nullable(),
   tags: z.array(z.string().trim().min(1, 'Укажите непустую метку.')
-    .refine(tag => !tag.includes('\0'), 'Уберите нулевой символ из метки.'))
+    .refine(hasNoNul, 'Уберите нулевой символ из метки.'))
     .refine(tags => tags.join(',').length <= 150, 'В метках должно быть не более 150 символов.'),
   projectId: z.uuid({ error: 'Некорректный проект.' }).nullable(),
   ownerId: z.uuid({ error: 'Некорректный ответственный.' }).nullable(),
@@ -100,8 +104,10 @@ export const createTaskSchema = taskFields.extend({
 }).refine(requiresDate, missingDateError);
 
 const directoryName = z.string({ error: 'Укажите название или имя.' }).trim().normalize()
-  .min(1, 'Укажите название или имя.').max(120, 'Укажите не более 120 символов.');
-const role = z.string().trim().max(120, 'В роли должно быть не более 120 символов.');
+  .min(1, 'Укажите название или имя.').max(120, 'Укажите не более 120 символов.')
+  .refine(hasNoNul, 'Уберите нулевой символ из названия или имени.');
+const role = z.string().trim().max(120, 'В роли должно быть не более 120 символов.')
+  .refine(hasNoNul, 'Уберите нулевой символ из роли.');
 const projectFields = z.object({ title: directoryName, description: taskFields.shape.description });
 const personFields = z.object({
   name: directoryName, description: taskFields.shape.description, role, avatar: avatarSchema.nullable(),
