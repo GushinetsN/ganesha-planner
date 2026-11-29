@@ -60,7 +60,7 @@
           </form>
           <div class="tasks-scroll people-scroll records-scroll" role="region" aria-label="Список людей" tabindex="0">
             <p class="tasks-result" role="status"></p>
-            <ul class="tasks-list people-list"></ul>
+            <ul class="tasks-list people-list" data-refresh-focus="data-record-id"></ul>
           </div>
         </div>
         <section id="people-details" class="records-summary" aria-label="Сведения о человеке">
@@ -93,12 +93,12 @@
           <section class="records-relation" aria-labelledby="people-related-projects">
             <h3 id="people-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h3>
             <p class="records-empty people-no-projects">Пока нет проектов.</p>
-            <ul class="records-scroll records-links people-projects"></ul>
+            <ul class="records-scroll records-links people-projects" data-refresh-focus="data-record-id"></ul>
           </section>
           <section class="records-relation" aria-labelledby="people-related-tasks">
             <h3 id="people-related-tasks"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h3>
             <p class="records-empty people-no-tasks">Пока нет задач.</p>
-            <ul class="tasks-list records-scroll people-related-tasks"></ul>
+            <ul class="tasks-list records-scroll people-related-tasks" data-refresh-focus="data-task"></ul>
           </section>
         </aside>
         <section class="records-editor" aria-labelledby="people-entry-title" hidden>
@@ -145,6 +145,7 @@
     function showDetails(id) {
       const selectionChanged = id !== selected;
       selected = id;
+      panel.dataset.selectedRecord = selected ?? '';
       const person = directory.get(selected);
       profile.hidden = !person;
       profile.inert = !entryPanel.hidden;
@@ -163,6 +164,7 @@
       description.hidden = !person.description;
       links.replaceChildren(...personProjects.map(entry => {
         const { row, button } = buttonRow(entry.name, 'records-link');
+        button.dataset.recordId = entry.id;
         button.addEventListener('click', () => navigate('projects', { project: entry.id }));
         return row;
       }));
@@ -217,8 +219,9 @@
 
     function refresh(entries, projectId = project.value) {
       const listTop = listScroll.scrollTop;
-      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.recordId : undefined;
       const taskTop = rows.scrollTop;
+      const projectTop = links.scrollTop;
+      const previousPerson = selected;
       today = entries.today;
       directory = new Map(entries.people.slice().sort((a, b) => compare(a.name, b.name))
         .map(person => [person.id, person]));
@@ -232,8 +235,8 @@
       project.value = projectDirectory.has(projectId) ? projectId : '';
       render({ keepSelection: true });
       listScroll.scrollTop = listTop;
-      if (focused) list.querySelector(`[data-record-id="${focused}"]`)?.focus({ preventScroll: true });
       rows.scrollTop = taskTop;
+      if (selected === previousPerson) links.scrollTop = projectTop;
     }
 
     form.addEventListener('submit', event => event.preventDefault());

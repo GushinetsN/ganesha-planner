@@ -203,6 +203,7 @@ body:has(.planner-records) { overflow: clip; }
   scrollbar-color: #737e60 transparent;
   padding: 0 6px 2px 2px;
 }
+.records-index > .tasks-scroll { min-height: 1rem; }
 .records-copy.records-scroll { padding: 0 3px 2px 0; }
 
 .records-relation {

@@ -234,6 +234,69 @@
   section.hidden = false;
   showAngle(angleForSection(angle, slotFor(firstSection), slots));
 
+  function isSectionControlVisible(control) {
+    const bounds = control.getBoundingClientRect();
+    let left = Math.max(0, bounds.left);
+    let right = Math.min(innerWidth, bounds.right);
+    let top = Math.max(0, bounds.top);
+    let bottom = Math.min(innerHeight, bounds.bottom);
+
+    for (let parent = control.parentElement; parent && left < right && top < bottom; parent = parent.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(parent);
+      if (overflowX === 'visible' && overflowY === 'visible') continue;
+      const clip = parent.getBoundingClientRect();
+      if (overflowX !== 'visible') {
+        const start = clip.left + parent.clientLeft;
+        left = Math.max(left, start);
+        right = Math.min(right, start + parent.clientWidth);
+      }
+      if (overflowY !== 'visible') {
+        const start = clip.top + parent.clientTop;
+        top = Math.max(top, start);
+        bottom = Math.min(bottom, start + parent.clientHeight);
+      }
+    }
+    return left < right && top < bottom;
+  }
+
+  function captureSectionFocus() {
+    const active = document.activeElement;
+    if (!sectionBody.contains(active)) return;
+    const list = active.closest('[data-refresh-focus]');
+    const attribute = list?.dataset.refreshFocus;
+    const key = attribute && active.getAttribute(attribute);
+    if (!key) return;
+
+    // Scrolling can move a keyboard-focused control out of view without changing :focus-visible.
+    const revealFocus = active.matches(':focus-visible') && isSectionControlVisible(active);
+    const panel = list.closest('.planner-records');
+    const indexPanel = panel.querySelector('.records-index');
+    const isMainList = indexPanel.contains(list);
+    const record = panel.dataset.selectedRecord;
+    const buttonSelector = `button[${attribute}]`;
+    const matchSelector = `button[${attribute}="${CSS.escape(key)}"]`;
+    const occurrence = [...list.querySelectorAll(matchSelector)].indexOf(active);
+    const position = isMainList ? [...list.querySelectorAll(buttonSelector)].indexOf(active) : -1;
+    return () => {
+      const focused = document.activeElement;
+      if (focused !== document.body && focused !== active) return;
+      if (focused === active && active.isConnected && !active.closest('[hidden], [inert]')) return;
+
+      const matches = isMainList || panel.dataset.selectedRecord === record
+        ? list.querySelectorAll(matchSelector) : [];
+      let target = matches[occurrence] ?? matches[0];
+      if (!target && isMainList) {
+        const rows = list.querySelectorAll(buttonSelector);
+        target = rows[Math.min(position, rows.length - 1)];
+      }
+      target ??= indexPanel.querySelector('[aria-pressed="true"]') ?? indexPanel.querySelector('.records-scroll');
+      target.focus({ preventScroll: true });
+      if (revealFocus && document.activeElement === target) {
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    };
+  }
+
   function syncData() {
     const { snapshot, entries, loading, error } = data.state();
     load.hidden = !loading && !error;
@@ -245,7 +308,9 @@
     if (entries === displayedEntries) return;
     displayedEntries = entries;
     calendar.refresh();
+    const restoreSectionFocus = captureSectionFocus();
     currentSection?.refresh(entries);
+    restoreSectionFocus?.();
     card.refresh(entries.tasks);
   }
 

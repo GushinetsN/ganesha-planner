@@ -51,7 +51,7 @@
             </button>
           </div>
           <div class="tasks-scroll records-scroll" role="region" aria-label="Список задач" tabindex="0">
-            <ul class="tasks-list"></ul>
+            <ul class="tasks-list" data-refresh-focus="data-task-id"></ul>
           </div>
         </div>
         <section id="tasks-details" class="records-summary" aria-label="Сведения о задаче">
@@ -70,7 +70,7 @@
             <div class="records-copy records-scroll">
               <p class="tasks-detail-meta"></p>
               <button class="planner-action planner-action--quiet tasks-calendar-link" type="button">Показать в календаре</button>
-              <div class="task-labels" hidden><h3>Метки</h3><ul class="planner-tags"></ul></div>
+              <div class="task-labels" hidden><h3>Метки</h3><ul class="planner-tags" data-refresh-focus="data-action-id"></ul></div>
               <p class="tasks-detail-description" hidden></p>
             </div>
           </div>
@@ -148,7 +148,6 @@
     function refresh(entries) {
       const selectedId = selectedTask?.id;
       const scrollTop = scroll.scrollTop;
-      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.taskId : undefined;
       const detailsTop = detailCopy.scrollTop;
       tasks = entries.tasks;
       today = entries.today;
@@ -158,7 +157,6 @@
       render({ keepSelection: true });
       scroll.scrollTop = scrollTop;
       detailCopy.scrollTop = detailsTop;
-      if (focused) list.querySelector(`[data-task-id="${focused}"]`)?.focus({ preventScroll: true });
     }
 
     function dateLabel(task) {
@@ -169,6 +167,7 @@
 
     function showDetails() {
       const creating = !editorPanel.hidden;
+      panel.dataset.selectedRecord = selectedTask?.id ?? '';
       details.hidden = !selectedTask;
       details.inert = creating;
       related.hidden = creating || !selectedTask;

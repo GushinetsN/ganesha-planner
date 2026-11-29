@@ -75,7 +75,7 @@
           </form>
           <div class="projects-scroll records-scroll" role="region" aria-label="Список проектов" tabindex="0">
             <p class="projects-message projects-result" role="status"></p>
-            <ul class="projects-list"></ul>
+            <ul class="projects-list" data-refresh-focus="data-record-id"></ul>
           </div>
         </div>
         <section id="projects-details" class="records-summary" aria-label="Сведения о проекте">
@@ -110,7 +110,7 @@
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"/></svg>
                   </button>
                 </header>
-                <ul class="projects-people records-scroll records-links" aria-label="Ответственные по задачам"></ul>
+                <ul class="projects-people records-scroll records-links" aria-label="Ответственные по задачам" data-refresh-focus="data-record-id"></ul>
                 <p class="projects-message projects-no-people" hidden>Ответственные не указаны.</p>
               </section>
               <section class="records-relation" aria-labelledby="projects-agenda-title">
@@ -121,7 +121,7 @@
                   </button>
                 </header>
                 <p class="projects-message projects-agenda-status" role="status"></p>
-                <ul class="projects-task-list records-scroll"></ul>
+                <ul class="projects-task-list records-scroll" data-refresh-focus="data-task"></ul>
               </section>
         </aside>
         <section class="records-editor" aria-labelledby="projects-entry-title" hidden>
@@ -171,6 +171,7 @@
     }
 
     function showDetails() {
+      panel.dataset.selectedRecord = activeProject ?? '';
       detailBody.hidden = !activeProject;
       detailBody.inert = !entryPanel.hidden;
       related.hidden = detailBody.hidden || detailBody.inert;
@@ -195,6 +196,7 @@
       people.replaceChildren(...[...owners].sort((a, b) => collator.compare(a[1], b[1]))
         .map(([person, name]) => {
           const link = button('records-link', name);
+          link.dataset.recordId = person;
           link.append(direction.cloneNode(true));
           link.addEventListener('click', () => navigate('people', { person }));
           return listItem(link);
@@ -245,18 +247,19 @@
     }
 
     function refresh(entries) {
-      const top = taskList.scrollTop;
-      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.recordId : undefined;
+      const taskTop = taskList.scrollTop;
+      const peopleTop = people.scrollTop;
+      const previousProject = activeProject;
       today = entries.today;
       directory = new Map(entries.projects.slice().sort((a, b) => collator.compare(a.name, b.name))
         .map(project => [project.id, project]));
       byProject = new Map(entries.projects.map(project => [project.id, []]));
       for (const task of entries.tasks) byProject.get(task.projectId)?.push(task);
       query.hidden = period.hidden = !directory.size;
-      preferred = activeProject ?? preferred;
+      preferred = previousProject ?? preferred;
       renderProjects({ keepSelection: true });
-      taskList.scrollTop = top;
-      if (focused) list.querySelector(`[data-record-id="${focused}"]`)?.focus({ preventScroll: true });
+      taskList.scrollTop = taskTop;
+      if (activeProject === previousProject) people.scrollTop = peopleTop;
     }
 
     function updateReset() {

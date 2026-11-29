@@ -578,7 +578,8 @@ test('refresh keeps current task filters, selection and an unsaved draft', async
   await ownerFilter.selectOption(owner.id);
   await page.locator('.tasks-new-button').click();
   const draft = page.getByRole('form', { name: 'Новая задача' });
-  await draft.getByLabel('Название').fill('Незаконченный текст');
+  const draftTitle = draft.getByLabel('Название');
+  await draftTitle.fill('Незаконченный текст');
 
   await databaseClient.task.update({ where: { id: saved.id }, data: {
     title: 'Контрольная задача обновилась', version: 2,
@@ -591,7 +592,8 @@ test('refresh keeps current task filters, selection and an unsaved draft', async
   expect(await search.inputValue()).toBe('Контрольная');
   expect(await page.locator('.records-filters select[name="project"]').inputValue()).toBe(project.id);
   expect(await page.locator('.records-filters select[name="person"]').inputValue()).toBe(owner.id);
-  expect(await draft.getByLabel('Название').inputValue()).toBe('Незаконченный текст');
+  expect(await draftTitle.inputValue()).toBe('Незаконченный текст');
+  expect(await draftTitle.evaluate(field => field === document.activeElement)).toBe(true);
 }, 30_000);
 
 
@@ -1475,6 +1477,353 @@ test('task search and filters persist by ID and a taskless project shows zero re
   await page.getByRole('button', { name: 'Все задачи проекта' }).click();
   await page.getByText('В списке 0 задач', { exact: true }).waitFor();
   expect(await page.locator('.records-filters select[name="project"]').inputValue()).toBe(empty.id);
+}, 30_000);
+
+test('keeps a task section tag focused across refresh and returns to the task when it disappears', async () => {
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const label = 'полка "А"';
+  const task = await databaseClient.task.create({ data: {
+    plannerId, title: 'Проверить библиотеку', tags: [label, 'архив'],
+  } });
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  const tag = page.getByRole('button', { name: 'Отобрать по метке ' + label, exact: true });
+  await tag.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  expect(await tag.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+
+  const title = 'Проверить опись библиотеки';
+  await databaseClient.task.update({
+    where: { id: task.id }, data: { title, tags: ['архив', label], version: 2 },
+  });
+  await returnToTab(page);
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  expect(await tag.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  await page.keyboard.press('Enter');
+  const clear = page.getByRole('button', { name: 'Снять отбор по метке ' + label, exact: true });
+  expect(await clear.evaluate(button => button === document.activeElement)).toBe(true);
+  await page.keyboard.press('Enter');
+
+  await tag.focus();
+  await databaseClient.task.update({
+    where: { id: task.id }, data: { tags: ['архив'], version: 3 },
+  });
+  await returnToTab(page);
+  await tag.waitFor({ state: 'hidden' });
+  const selected = page.locator('.tasks-list [aria-pressed="true"]');
+  expect(await selected.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+}, 30_000);
+
+const primaryLists = [
+  { sectionName: 'Задачи', collection: 'tasks', regionName: 'Список задач', field: 'title' },
+  { sectionName: 'Проекты', collection: 'projects', regionName: 'Список проектов', field: 'title' },
+  { sectionName: 'Люди', collection: 'people', regionName: 'Список людей', field: 'name' },
+] as const;
+
+async function seedPrimaryList(collection: typeof primaryLists[number]['collection'], names: string[]) {
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const records = names.map(name => ({ id: crypto.randomUUID(), plannerId, name }));
+  if (collection === 'people') {
+    await databaseClient.person.createMany({ data: records });
+  } else {
+    const data = records.map(({ id, name }) => ({ id, plannerId, title: name }));
+    if (collection === 'tasks') await databaseClient.task.createMany({ data });
+    else await databaseClient.project.createMany({ data });
+  }
+  return records;
+}
+
+async function wheelDown(page: Page, list: Locator) {
+  await list.hover();
+  await page.mouse.wheel(0, 760);
+  await page.waitForFunction(element => element.scrollTop > 500, await list.elementHandle());
+  return list.evaluate(element => element.scrollTop);
+}
+
+for (const { sectionName, collection, regionName, field } of primaryLists) {
+  test(`keeps a main list row visible after it moves down in ${sectionName}`, async () => {
+    const name = 'Бумага';
+    const [, record] = await seedPrimaryList(collection, ['Архив', name,
+      ...Array.from({ length: 30 }, (_, index) => `Папка ${index + 1}`)]);
+    const page = await newPage();
+    await page.setViewportSize({ width: 1024, height: 720 });
+    await openPlanner(page);
+    await section(page, sectionName);
+    const list = page.getByRole('region', { name: regionName, exact: true });
+    const row = list.getByRole('button', { name, exact: true });
+    await list.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    expect(await row.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    expect(await row.getAttribute('aria-pressed')).toBe('false');
+
+    const renamed = 'Ярлык';
+    const response = await page.request.patch(new URL(`/api/${collection}/${record.id}`, server.url).href, {
+      headers: { 'If-Match': '"1"' }, data: { [field]: renamed },
+    });
+    expect(response.status()).toBe(200);
+    await returnToTab(page);
+    const moved = list.getByRole('button', { name: renamed, exact: true });
+    await moved.waitFor();
+    expect(await moved.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    expect(await isVisibleInScrollport(moved, '.records-index .records-scroll')).toBe(true);
+    expect(await moved.getAttribute('aria-pressed')).toBe('false');
+    await page.keyboard.press('Enter');
+    expect(await moved.getAttribute('aria-pressed')).toBe('true');
+  }, 30_000);
+
+  for (const input of ['mouse', 'keyboard']) {
+    test(`preserves main list scrolling after a ${input} selection and remote refresh in ${sectionName}`, async () => {
+      const [first, changed] = await seedPrimaryList(collection, ['Архив', 'Бумага',
+        ...Array.from({ length: 30 }, (_, index) => `Папка ${index + 1}`)]);
+      const page = await newPage();
+      await page.setViewportSize({ width: 1024, height: 720 });
+      await openPlanner(page);
+      await section(page, sectionName);
+      const list = page.getByRole('region', { name: regionName, exact: true });
+      const row = list.getByRole('button', { name: first.name, exact: true });
+      if (input === 'mouse') await row.click();
+      else {
+        await list.focus();
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Enter');
+      }
+      const offset = await wheelDown(page, list);
+      expect(await row.evaluate(button => button === document.activeElement)).toBe(true);
+      expect(await row.evaluate(button => button.matches(':focus-visible'))).toBe(input === 'keyboard');
+      expect(await isVisibleInScrollport(row, '.records-index .records-scroll')).toBe(false);
+      const oldRow = await row.elementHandle();
+
+      const response = await page.request.patch(new URL(`/api/${collection}/${changed.id}`, server.url).href, {
+        headers: { 'If-Match': '"1"' }, data: { description: 'Обновлённое описание другой записи' },
+      });
+      expect(response.status()).toBe(200);
+      await returnToTab(page);
+      await oldRow.waitForElementState('hidden');
+      expect(await row.evaluate(button => button === document.activeElement)).toBe(true);
+      expect(await list.evaluate(element => element.scrollTop)).toBe(offset);
+    }, 30_000);
+  }
+
+  test(`moves main list focus to a neighboring row and then the empty list in ${sectionName}`, async () => {
+    const [first, removed, next] = await seedPrimaryList(collection, ['Архив', 'Бумага', 'Договор']);
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, sectionName);
+    const list = page.getByRole('region', { name: regionName, exact: true });
+    const row = list.getByRole('button', { name: removed.name, exact: true });
+    await list.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    expect(await row.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    expect(await row.getAttribute('aria-pressed')).toBe('false');
+
+    async function deleteRecord(id: string) {
+      const response = await page.request.delete(new URL(`/api/${collection}/${id}`, server.url).href, {
+        headers: { 'If-Match': '"1"' },
+      });
+      expect(response.status()).toBe(204);
+    }
+    await deleteRecord(removed.id);
+    await returnToTab(page);
+    await row.waitFor({ state: 'detached' });
+    const neighbor = list.getByRole('button', { name: next.name, exact: true });
+    expect(await neighbor.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    expect(await neighbor.getAttribute('aria-pressed')).toBe('false');
+
+    await deleteRecord(first.id);
+    await deleteRecord(next.id);
+    await returnToTab(page);
+    await neighbor.waitFor({ state: 'detached' });
+    expect(await list.evaluate(region => region.matches(':focus-visible'))).toBe(true);
+    expect(await list.evaluate(region => region.clientHeight)).toBeGreaterThan(4);
+    expect(await list.evaluate(region => getComputedStyle(region).outlineStyle)).toBe('solid');
+  }, 30_000);
+
+  test(`moves detail focus to the empty list when the last record is deleted in ${sectionName}`, async () => {
+    const { plannerId, project, person } = await seedLinks();
+    const task = await databaseClient.task.create({ data: {
+      plannerId, title: 'Связанная запись', projectId: project.id, ownerId: person.id, tags: ['опись'],
+    } });
+    const record = collection === 'tasks' ? task : collection === 'projects' ? project : person;
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, sectionName);
+    const detailAction = collection === 'tasks'
+      ? page.getByRole('button', { name: 'Отобрать по метке опись', exact: true })
+      : page.locator(`.records-related [data-task="${task.id}"]`);
+    await detailAction.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    expect(await detailAction.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+
+    const deleted = await page.request.delete(new URL(`/api/${collection}/${record.id}`, server.url).href, {
+      headers: { 'If-Match': '"1"' },
+    });
+    expect(deleted.status()).toBe(204);
+    await returnToTab(page);
+    await detailAction.waitFor({ state: 'hidden' });
+    const list = page.getByRole('region', { name: regionName, exact: true });
+    expect(await list.evaluate(region => region.matches(':focus-visible'))).toBe(true);
+  }, 30_000);
+}
+
+test('preserves outer panel scrolling after a keyboard selection and remote refresh', async () => {
+  const [first, changed] = await seedPrimaryList('projects', ['А' + 'Ш'.repeat(119), 'Б' + 'Щ'.repeat(119)]);
+  await databaseClient.project.update({ where: { id: first.id }, data: {
+    description: 'Описание проекта для проверки прокрутки. '.repeat(20).trim(),
+  } });
+  await databaseClient.task.create({
+    data: { plannerId: first.plannerId, projectId: first.id, title: 'Связанная задача' },
+  });
+  const page = await newPage();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openPlanner(page);
+  await section(page, 'Проекты');
+  const panel = page.locator('.planner-projects');
+  const list = page.getByRole('region', { name: 'Список проектов', exact: true });
+  const row = list.getByRole('button', { name: first.name, exact: true });
+  await list.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await panel.hover({ position: { x: 4, y: 260 } });
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(element => element.scrollTop > 150, await panel.elementHandle());
+  const offset = await panel.evaluate(element => element.scrollTop);
+  expect(await row.evaluate(button => {
+    const { top, bottom } = button.getBoundingClientRect();
+    const list = button.closest('.records-scroll')!.getBoundingClientRect();
+    const panel = button.closest('.planner-records')!.getBoundingClientRect();
+    return {
+      keyboardFocus: button.matches(':focus-visible'),
+      insideList: bottom > list.top && top < list.bottom,
+      abovePanel: Math.min(bottom, list.bottom) <= panel.top,
+    };
+  })).toEqual({ keyboardFocus: true, insideList: true, abovePanel: true });
+  const oldRow = await row.elementHandle();
+
+  await databaseClient.project.update({
+    where: { id: changed.id }, data: { description: 'Обновлённое описание другого проекта', version: 2 },
+  });
+  await returnToTab(page);
+  await oldRow.waitForElementState('hidden');
+  expect(await row.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await panel.evaluate(element => element.scrollTop)).toBe(offset);
+}, 30_000);
+
+for (const [sectionName, collection, selector] of [
+  ['Проекты', 'people', '.projects-people'],
+  ['Люди', 'projects', '.people-projects'],
+] as const) {
+  test(`preserves wheel scrolling in the related directory list after refresh in ${sectionName}`, async () => {
+    const { plannerId, project, person } = await seedLinks();
+    const records = await seedPrimaryList(collection, Array.from({ length: 30 }, (_, index) => `Связь ${index + 1}`));
+    const [changed] = await databaseClient.task.createManyAndReturn({ data: records.map(({ id }, index) => ({
+      plannerId, title: `Связанная задача ${index + 1}`,
+      projectId: collection === 'projects' ? id : project.id,
+      ownerId: collection === 'people' ? id : person.id,
+    })) });
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, sectionName);
+    const list = page.locator(selector);
+    const offset = await wheelDown(page, list);
+    const oldRow = await list.getByRole('button').first().elementHandle();
+
+    await databaseClient.task.update({
+      where: { id: changed.id }, data: { description: 'Обновлённое описание', version: 2 },
+    });
+    await returnToTab(page);
+    await oldRow.waitForElementState('hidden');
+    expect(await list.evaluate(element => element.scrollTop)).toBe(offset);
+  }, 30_000);
+}
+
+for (const [name, scrollport] of [['Проекты', '.projects-task-list'], ['Люди', '.people-related-tasks']]) {
+  test(`keeps a related task focused and visible on refresh in ${name}`, async () => {
+    const { plannerId, project, person } = await seedLinks();
+    const links = { plannerId, projectId: project.id, ownerId: person.id };
+    const task = await databaseClient.task.create({ data: { ...links, title: 'Альбом' } });
+    await databaseClient.task.createMany({ data: Array.from({ length: 24 }, (_, index) => ({
+      ...links, title: `Проверить книгу ${index + 1}`,
+    })) });
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, name);
+    const button = page.locator(`${scrollport} [data-task="${task.id}"]`);
+    await button.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    expect(await button.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+
+    const title = 'Ярлык альбома';
+    await databaseClient.task.update({ where: { id: task.id }, data: { title, version: 2 } });
+    await returnToTab(page);
+    await button.getByText(title, { exact: true }).waitFor();
+    expect(await button.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+    expect(await isVisibleInScrollport(button, scrollport)).toBe(true);
+    await page.keyboard.press('Enter');
+    const card = page.locator('#task-card');
+    const close = card.getByRole('button', { name: 'Закрыть карточку' });
+    await card.getByRole('heading', { name: title, exact: true }).waitFor();
+    expect(await close.evaluate(element => element === document.activeElement)).toBe(true);
+
+    const finalTitle = 'Ярлык обновлён';
+    await databaseClient.task.update({ where: { id: task.id }, data: { title: finalTitle, version: 3 } });
+    await returnToTab(page);
+    await card.getByRole('heading', { name: finalTitle, exact: true }).waitFor();
+    expect(await close.evaluate(element => element === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
+    await card.waitFor({ state: 'hidden' });
+
+    await button.focus();
+    await databaseClient.task.delete({ where: { id: task.id } });
+    await returnToTab(page);
+    await button.waitFor({ state: 'detached' });
+    const selected = page.locator('.records-index [aria-pressed="true"]');
+    expect(await selected.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+  }, 30_000);
+}
+
+test('keeps the related person and project buttons focused as names refresh', async () => {
+  const { plannerId, project, person } = await seedLinks();
+  await databaseClient.task.create({ data: {
+    plannerId, title: 'Связать проект и человека', projectId: project.id, ownerId: person.id,
+  } });
+  const [projects, people] = await Promise.all([newPage(), newPage()]);
+  await Promise.all([openPlanner(projects), openPlanner(people)]);
+  await Promise.all([section(projects, 'Проекты'), section(people, 'Люди')]);
+  const personName = 'Тамара Сергеевна';
+  const projectName = 'Общий проект';
+  const actions = [
+    { page: projects, list: '.projects-people', original: person.name, renamed: personName },
+    { page: people, list: '.people-projects', original: project.title, renamed: projectName },
+  ];
+  for (const { page, list, original } of actions) {
+    const link = page.locator(list).getByRole('button', { name: original, exact: true });
+    await link.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    expect(await link.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  }
+  await Promise.all([
+    databaseClient.person.update({ where: { id: person.id }, data: { name: personName, version: 2 } }),
+    databaseClient.project.update({ where: { id: project.id }, data: { title: projectName, version: 2 } }),
+  ]);
+  const focused = [];
+  for (const { page, list, renamed } of actions) {
+    await returnToTab(page);
+    const link = page.locator(list).getByRole('button', { name: renamed, exact: true });
+    await link.waitFor();
+    focused.push(await link.evaluate(button => button.matches(':focus-visible')));
+  }
+  expect(focused).toEqual([true, true]);
+  for (const { page, renamed } of actions) {
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { name: renamed, exact: true }).waitFor();
+  }
 }, 30_000);
 
 test('names, team and avatars refresh across profiles and a directory conflict preserves the draft', async () => {
