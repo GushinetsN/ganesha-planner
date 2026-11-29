@@ -857,6 +857,7 @@ for (const changedElsewhere of [false, true]) {
         expect(await form.getByLabel('Название').inputValue()).toBe('Запоздавшая правка');
       } else {
         await form.waitFor({ state: 'hidden' });
+        expect(await page.locator('#planner-status').textContent()).toBe('Сохранённая запись уже удалена.');
       }
       expect(await page.locator('.tasks-list [data-task-id]').count()).toBe(0);
       expect(await databaseClient.task.count({ where: { id: task.id } })).toBe(0);

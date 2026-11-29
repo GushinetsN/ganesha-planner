@@ -409,7 +409,7 @@
         }
         finishDraft();
         if (!editing && entry) onSave(collection, entry);
-        notify(!editing && !entry ? 'Сохранённая запись уже удалена.' : caption.saved);
+        notify(entry ? caption.saved : 'Сохранённая запись уже удалена.');
       });
       cancel.addEventListener('click', () => leaveDraft());
       return form;
