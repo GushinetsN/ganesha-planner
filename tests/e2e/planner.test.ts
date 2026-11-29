@@ -2049,6 +2049,44 @@ test('open and sleeping profiles switch dates in Novosibirsk and can pick while 
   await fresh.locator(`.deck-daily-card[data-card="${newCard.cardId}"]`).waitFor();
 }, 30_000);
 
+test('a delayed daily card leaves the month dialog and its focused selection in place', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/daily-card', async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+
+  try {
+    await Promise.all([page.waitForRequest('**/api/daily-card'), pickCard(page, 'левую').press('Enter')]);
+    await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+    const jump = page.getByRole('dialog', { name: 'Выбрать месяц и год', exact: true });
+    const month = jump.getByRole('combobox', { name: 'Месяц' });
+    await month.selectOption({ label: 'Декабрь' });
+    expect(await month.evaluate(select => select === document.activeElement)).toBe(true);
+
+    const delivered = page.waitForResponse('**/api/daily-card');
+    release.resolve();
+    const response = await delivered;
+    expect(response.status()).toBe(200);
+    const { cardId } = await response.json();
+    const thumbnail = page.locator(`.deck-daily-card[data-card="${cardId}"]`);
+    await thumbnail.waitFor();
+    const viewer = page.getByRole('dialog', { name: 'Метафорическая карта' });
+    expect(await viewer.isVisible()).toBe(false);
+    expect(await month.evaluate(select => select === document.activeElement)).toBe(true);
+    expect(await month.inputValue()).toBe('11');
+
+    await jump.getByRole('button', { name: 'Показать' }).press('Enter');
+    await page.getByRole('heading', { name: 'Декабрь 2026', exact: true }).waitFor();
+    await thumbnail.press('Enter');
+    await viewer.waitFor();
+  } finally {
+    release.resolve();
+  }
+}, 30_000);
+
 test('a delayed selection for yesterday cannot be shown after midnight', async () => {
   serverTime = beforeMidnight;
   const page = await newPage();

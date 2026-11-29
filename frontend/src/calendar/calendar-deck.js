@@ -73,11 +73,11 @@
     else viewer.removeAttribute('aria-describedby');
   }
 
-  async function showCard(selection, drawn = false) {
+  async function showCard(selection, draw) {
     if (!cards) await loadDeck();
     const snapshot = data.state().snapshot;
-    if (!data.isCurrentDate(selection.date) || selection.cardId !== snapshot.dailyCardId ||
-        note.closest('[hidden], [inert]') || dialog.open) return;
+    if (draw?.aborted || !data.isCurrentDate(selection.date) || selection.cardId !== snapshot.dailyCardId ||
+        note.closest('[hidden], [inert]') || document.querySelector('dialog[open]')) return;
 
     const card = cards.get(selection.cardId);
     if (!card) throw new Error('Карты нет в каталоге.');
@@ -90,7 +90,7 @@
     story.textContent = card.myth;
     setDescription(false);
     viewer.dataset.revealed = 'false';
-    viewer.dataset.flip = String(drawn);
+    viewer.dataset.flip = String(Boolean(draw));
     viewStatus.textContent = 'Открываю карту…';
     openedDate = selection.date;
     daily.focus({ preventScroll: true });
@@ -117,12 +117,18 @@
       choosing = date;
       failure = undefined;
       paintDay();
+      const draw = new AbortController();
+      const cancelReveal = () => draw.abort();
+      const interaction = { capture: true, signal: draw.signal };
+      document.addEventListener('focusin', cancelReveal, interaction);
+      document.addEventListener('pointerdown', cancelReveal, interaction);
       try {
         const selection = await data.chooseDailyCard(position);
-        if (selection) await showCard(selection, true);
+        if (selection) await showCard(selection, draw.signal);
       } catch (problem) {
         if (date === data.state().snapshot?.today) failure = { date, message: problem.message };
       } finally {
+        draw.abort();
         if (choosing === date) choosing = undefined;
         paintDay();
       }
