@@ -20,6 +20,7 @@
   let choosing;
   let openedDate;
   let failure;
+  let pendingFocus;
 
   const artworkUrl = card => new URL(card.artwork, artworkRoot).href;
 
@@ -33,11 +34,36 @@
       .finally(() => { deckRequest = undefined; });
   }
 
-  function paintDay() {
+  function abortOnInteraction() {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const options = { capture: true, signal: controller.signal };
+    document.addEventListener('focusin', cancel, options);
+    document.addEventListener('pointerdown', cancel, options);
+    return controller;
+  }
+
+  function restoreDeckFocus(slot) {
+    if (pendingFocus?.interaction.signal.aborted) pendingFocus = undefined;
+    const returnSlot = slot ?? pendingFocus?.slot;
+    if (!returnSlot) return;
+    if (deck.hidden && daily.hidden) {
+      pendingFocus ??= { slot: returnSlot, interaction: abortOnInteraction() };
+      return;
+    }
+    pendingFocus?.interaction.abort();
+    pendingFocus = undefined;
+    (deck.hidden ? daily : returnSlot).focus({ preventScroll: true });
+  }
+
+  function paintDay(returnSlot) {
     const snapshot = data.state().snapshot;
     if (!snapshot) return;
     const { today, dailyCardId } = snapshot;
-    if (dialog.open && today !== openedDate) dialog.close();
+    const active = document.activeElement;
+    const closing = dialog.open && today !== openedDate;
+    if (dailyCardId && !deck.hidden && deck.contains(active)) returnSlot = active;
+    if (!dailyCardId && (active === daily || closing && dialog.contains(active))) returnSlot = slots[0];
     const card = cards?.get(dailyCardId);
     deck.hidden = Boolean(dailyCardId);
     daily.hidden = !card;
@@ -48,6 +74,8 @@
     }
     const busy = choosing === today;
     for (const slot of slots) slot.disabled = busy;
+    if (closing) dialog.close();
+    if (!busy) restoreDeckFocus(returnSlot);
     status.textContent = failure?.date === today ? failure.message : busy ? 'Открываем карту…' : '';
     status.hidden = !status.textContent;
   }
@@ -60,7 +88,9 @@
       await loadDeck();
       if (failure?.date === snapshot.today) failure = undefined;
     } catch {
-      failure = { date: snapshot.today, message: 'Не удалось загрузить колоду. Обновите страницу.' };
+      if (data.state().snapshot?.today === snapshot.today) {
+        failure = { date: snapshot.today, message: 'Не удалось загрузить колоду. Обновите страницу.' };
+      }
     }
     paintDay();
   }
@@ -117,11 +147,7 @@
       choosing = date;
       failure = undefined;
       paintDay();
-      const draw = new AbortController();
-      const cancelReveal = () => draw.abort();
-      const interaction = { capture: true, signal: draw.signal };
-      document.addEventListener('focusin', cancelReveal, interaction);
-      document.addEventListener('pointerdown', cancelReveal, interaction);
+      const draw = abortOnInteraction();
       try {
         const selection = await data.chooseDailyCard(position);
         if (selection) await showCard(selection, draw.signal);

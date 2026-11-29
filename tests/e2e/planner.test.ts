@@ -2470,6 +2470,194 @@ test('a delayed selection for yesterday cannot be shown after midnight', async (
   }
 }, 30_000);
 
+test.each(['unpicked', 'picked by another client'] as const)(
+  'closing yesterday’s card at midnight focuses today’s card control when %s', async state => {
+    serverTime = beforeMidnight;
+    const page = await newPage();
+    await installBeforeMidnight(page);
+    await openPlanner(page);
+    await pickCard(page, 'среднюю').press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+    await dialog.waitFor();
+
+    serverTime = afterMidnight;
+    let nextControl = pickCard(page, 'левую');
+    if (state === 'picked by another client') {
+      const result = await page.request.post(new URL('/api/daily-card', server.url).href, { data: { position: 0 } });
+      expect(result.status()).toBe(200);
+      const { cardId } = await result.json();
+      nextControl = page.locator(`.deck-daily-card[data-card="${cardId}"]`);
+    }
+    await page.clock.runFor(4000);
+    await dialog.waitFor({ state: 'hidden' });
+    await nextControl.waitFor();
+    expect(await nextControl.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    await page.keyboard.press('Enter');
+    await dialog.waitFor();
+  }, 30_000,
+);
+
+test('midnight moves focus from yesterday’s closed thumbnail to a card back', async () => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  await openPlanner(page);
+  await pickCard(page, 'среднюю').press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  const thumbnail = page.getByRole('button', { name: /Открыть карту дня/ });
+  expect(await thumbnail.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+
+  serverTime = afterMidnight;
+  await page.clock.runFor(4000);
+  const back = pickCard(page, 'левую');
+  await back.waitFor();
+  expect(await back.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  await page.keyboard.press('Enter');
+  await dialog.waitFor();
+}, 30_000);
+
+test.each(['deck', 'month picker'] as const)(
+  'a remote daily card respects keyboard focus in the %s when its catalog arrives', async focused => {
+    const page = await newPage();
+    await openPlanner(page);
+    await pickCard(page, 'левую').press('Tab');
+    expect(await pickCard(page, 'среднюю').evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    const result = await page.request.post(new URL('/api/daily-card', server.url).href, { data: { position: 2 } });
+    expect(result.status()).toBe(200);
+
+    const release = Promise.withResolvers<void>();
+    await page.route('**/cards.json', async route => {
+      await release.promise;
+      await route.continue();
+    });
+    const month = page.getByRole('combobox', { name: 'Месяц' });
+    try {
+      await Promise.all([page.waitForRequest('**/cards.json'), returnToTab(page)]);
+      if (focused === 'month picker') {
+        await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+        await month.selectOption({ label: 'Декабрь' });
+      }
+    } finally {
+      release.resolve();
+    }
+    const thumbnail = page.locator('.deck-daily-card');
+    await thumbnail.waitFor();
+    if (focused === 'month picker') {
+      expect(await month.evaluate(field => field === document.activeElement)).toBe(true);
+      expect(await month.inputValue()).toBe('11');
+    } else {
+      expect(await thumbnail.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+      await page.keyboard.press('Enter');
+      await page.getByRole('dialog', { name: 'Метафорическая карта' }).waitFor();
+    }
+  }, 30_000,
+);
+
+test.each(['deck', 'month picker'])('midnight keeps focus in the %s while yesterday’s catalog loads', async focused => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  await openPlanner(page);
+  await pickCard(page, 'левую').press('Tab');
+  const middle = pickCard(page, 'среднюю');
+  expect(await middle.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  const result = await page.request.post(new URL('/api/daily-card', server.url).href, { data: { position: 2 } });
+  expect((await result.json()).date).toBe(today);
+
+  const release = Promise.withResolvers<void>();
+  await page.route('**/cards.json', async route => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await Promise.all([page.waitForRequest('**/cards.json'), returnToTab(page)]);
+    await middle.waitFor({ state: 'hidden' });
+    const month = page.getByRole('combobox', { name: 'Месяц' });
+    if (focused === 'month picker') {
+      await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+      await month.selectOption({ label: 'Декабрь' });
+    }
+    serverTime = afterMidnight;
+    await page.clock.runFor(4000);
+    await page.locator('.calendar-deck').waitFor();
+    const target = focused === 'month picker' ? month : middle;
+    expect(await target.evaluate(control => control.matches(':focus-visible'))).toBe(true);
+
+    const catalog = page.waitForResponse('**/cards.json');
+    release.resolve();
+    await (await catalog).finished();
+    await page.clock.runFor(32);
+    const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+    expect(await dialog.isVisible()).toBe(false);
+    expect(await target.evaluate(control => control.matches(':focus-visible'))).toBe(true);
+    if (focused === 'month picker') {
+      expect(await month.inputValue()).toBe('11');
+      return;
+    }
+    const [draw] = await Promise.all([page.waitForResponse('**/api/daily-card'), page.keyboard.press('Enter')]);
+    expect((await draw.json()).date).toBe(date);
+    await dialog.waitFor();
+  } finally {
+    release.resolve();
+  }
+}, 30_000);
+
+test('yesterday’s catalog failure preserves today’s failed card draw message', async () => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  const result = await page.request.post(new URL('/api/daily-card', server.url).href, { data: { position: 0 } });
+  expect((await result.json()).date).toBe(today);
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/daily-card', route => route.abort());
+  await page.route('**/cards.json', async route => {
+    await release.promise;
+    await route.fulfill({ status: 503, body: '' });
+  });
+  try {
+    await Promise.all([page.waitForRequest('**/cards.json'), openPlanner(page)]);
+    serverTime = afterMidnight;
+    await page.clock.runFor(4000);
+    await pickCard(page, 'среднюю').press('Enter');
+    const error = page.getByText('Не удалось связаться с сервером ежедневника.', { exact: true });
+    await error.waitFor();
+
+    const catalog = page.waitForResponse('**/cards.json');
+    release.resolve();
+    await (await catalog).finished();
+    await page.clock.runFor(32);
+    expect(await error.isVisible()).toBe(true);
+  } finally {
+    release.resolve();
+  }
+}, 30_000);
+
+test('closing the card with Escape lets the month picker keep focus across midnight', async () => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  await openPlanner(page);
+  await pickCard(page, 'правую').press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  const thumbnail = page.getByRole('button', { name: /Открыть карту дня/ });
+  expect(await thumbnail.evaluate(button => button === document.activeElement)).toBe(true);
+
+  await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+  const month = page.getByRole('combobox', { name: 'Месяц' });
+  await month.selectOption({ label: 'Декабрь' });
+  serverTime = afterMidnight;
+  await page.clock.runFor(4000);
+  await page.locator(`.calendar-day[data-day="${date}"][aria-current="date"]`).waitFor();
+  expect(await month.evaluate(field => field === document.activeElement)).toBe(true);
+  expect(await month.inputValue()).toBe('11');
+}, 30_000);
+
 test('the open planner retries a failed midnight refresh after a task is saved', async () => {
   serverTime = beforeMidnight;
   const page = await newPage();
