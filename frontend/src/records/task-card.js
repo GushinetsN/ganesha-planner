@@ -114,9 +114,9 @@
 
     function open(task, trigger, back, point, restoreCalendarFocus) {
       const section = trigger.closest('#section-body');
-      returnFocus = () => {
+      returnFocus = (closingDialog = dialog) => {
         const active = document.activeElement;
-        if (active !== document.body && active !== trigger && !dialog.contains(active)) return;
+        if (active !== document.body && active !== trigger && !closingDialog.contains(active)) return;
         if (restoreCalendarFocus) {
           restoreCalendarFocus();
           return;
@@ -165,9 +165,10 @@
     for (const [selector, action] of [['.task-edit', onEdit], ['.task-remove', onRemove]]) {
       dialog.querySelector(selector).addEventListener('click', () => {
         const task = activeTask;
+        const restoreFocus = returnFocus;
         returnFocus = undefined;
         dialog.close();
-        action(task);
+        action(task, restoreFocus);
       });
     }
     dialog.addEventListener('pointerdown', event => {

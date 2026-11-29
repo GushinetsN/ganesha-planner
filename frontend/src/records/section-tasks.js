@@ -132,11 +132,16 @@
     let activeTag = selection.tag ?? '';
     details.querySelector('.tasks-edit').addEventListener('click', () => editEntry('tasks', selectedTask));
     const removeButton = details.querySelector('.tasks-delete');
-    removeButton.addEventListener('click', () => removeEntry('tasks', selectedTask, dialog => {
-      const active = document.activeElement;
-      if (active !== removeButton && active !== document.body && !dialog.contains(active)) return;
-      (list.querySelector('[aria-pressed="true"]') ?? scroll).focus();
-    }));
+    removeButton.addEventListener('click', () => {
+      const taskId = selectedTask.id;
+      function restoreFocus(dialog) {
+        const active = document.activeElement;
+        if (active !== removeButton && active !== document.body && !dialog?.contains(active)) return;
+        const target = selectedTask?.id === taskId ? removeButton : list.querySelector('[aria-pressed="true"]') ?? scroll;
+        target.focus();
+      }
+      removeEntry('tasks', selectedTask, restoreFocus, restoreFocus);
+    });
     ownerLink.addEventListener('click', () => navigate('people', { person: selectedTask.ownerId }));
     projectLink.addEventListener('click', () => navigate('projects', { project: selectedTask.projectId }));
     const openNewEntry = mountInlineEntry({

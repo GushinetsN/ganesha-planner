@@ -325,6 +325,144 @@ test('keeps the rescheduled agenda button visible on refresh and after Escape', 
   expect(await isVisibleInScrollport(trigger, '#calendar-preview')).toBe(true);
 }, 30_000);
 
+test('saving an agenda task edit returns keyboard focus to the visible updated task', async () => {
+  const title = 'Сверить описание';
+  const task = await seedTask(title);
+  await databaseClient.task.create({
+    data: { plannerId: task.plannerId, title, date: task.date, time: new Date('1970-01-01T08:00:00Z') },
+  });
+  const page = await newPage();
+  await openPlanner(page);
+  await selectDay(page);
+  const trigger = page.locator(`#preview-agenda [data-task="${task.id}"]`);
+  await page.getByRole('button', { name: 'Выбрать правую карту' }).press('Tab');
+  await page.keyboard.press('Tab');
+  expect(await trigger.evaluate(button => button === document.activeElement)).toBe(true);
+  await page.keyboard.press('Enter');
+  const card = page.getByRole('dialog', { name: title, exact: true });
+  await card.getByRole('button', { name: 'Редактировать задачу' }).press('Enter');
+  const edit = page.getByRole('dialog', { name: 'Редактировать задачу' });
+  const description = 'Описание после сверки';
+  await edit.getByLabel('Описание').fill(description);
+  await edit.getByRole('button', { name: 'Сохранить' }).press('Enter');
+  await edit.waitFor({ state: 'hidden' });
+
+  expect(await trigger.evaluate(button => button === document.activeElement)).toBe(true);
+  expect(await trigger.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await isVisibleInScrollport(trigger, '#calendar-preview')).toBe(true);
+  await page.keyboard.press('Enter');
+  await card.getByText(description, { exact: true }).waitFor();
+}, 30_000);
+
+test('discarding a conflicting agenda edit returns to the day after the task moved', async () => {
+  const title = 'Встреча с автором';
+  const task = await seedTask(title);
+  const page = await newPage();
+  await openPlanner(page);
+  await selectDay(page);
+  await page.locator(`#preview-agenda [data-task="${task.id}"]`).press('Enter');
+  const card = page.getByRole('dialog', { name: title, exact: true });
+  await card.getByRole('button', { name: 'Редактировать задачу' }).press('Enter');
+  const edit = page.getByRole('dialog', { name: 'Редактировать задачу' });
+  await edit.getByLabel('Описание').fill('Черновик повестки');
+  const remote = await page.request.patch(new URL('/api/tasks/' + task.id, server.url).href, {
+    headers: { 'If-Match': `"${task.version}"` }, data: { date: today },
+  });
+  expect(remote.status()).toBe(200);
+  await edit.getByRole('button', { name: 'Сохранить' }).press('Enter');
+  await edit.getByText('Актуальная запись', { exact: true }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  const discard = page.getByRole('dialog', { name: 'Несохранённые изменения' });
+  await discard.getByRole('button', { name: 'Продолжить редактирование' }).press('Enter');
+  await edit.getByLabel('Название').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await discard.getByRole('button', { name: 'Выйти без сохранения' }).press('Enter');
+  const day = page.locator(`.calendar-day[data-day="${date}"]`);
+  await edit.waitFor({ state: 'hidden' });
+  await day.and(page.locator(':focus')).waitFor();
+  expect(await page.locator('#preview-agenda [data-task]').count()).toBe(0);
+}, 30_000);
+
+test('removing a task from its agenda card returns keyboard focus to the day', async () => {
+  const title = 'Записать встречу';
+  const task = await seedTask(title);
+  const page = await newPage();
+  await openPlanner(page);
+  await selectDay(page);
+  await page.locator(`#preview-agenda [data-task="${task.id}"]`).press('Enter');
+  const card = page.getByRole('dialog', { name: title, exact: true });
+  await card.getByRole('button', { name: 'Удалить задачу' }).press('Enter');
+  const removal = page.getByRole('dialog', { name: `Удалить задачу «${title}»?` });
+  await removal.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+  await removal.waitFor({ state: 'hidden' });
+  const day = page.locator(`.calendar-day[data-day="${date}"]`);
+  expect(await day.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await page.locator('#preview-agenda [data-task]').count()).toBe(0);
+}, 30_000);
+
+test.each(['Отмена', 'Escape', 'Закрыть форму'])('returns focus from agenda removal with %s', async exit => {
+  const task = await seedTask('Сверить повестку');
+  const page = await newPage();
+  await openPlanner(page);
+  await selectDay(page);
+  const trigger = page.locator(`#preview-agenda [data-task="${task.id}"]`);
+  await trigger.press('Enter');
+  await page.getByRole('button', { name: 'Удалить задачу' }).press('Enter');
+  const removal = page.getByRole('dialog', { name: /Удалить задачу/ });
+  const url = new URL('/api/tasks/' + task.id, server.url).href;
+  const headers = { 'If-Match': `"${task.version}"` };
+  const title = 'Уточнить повестку';
+  const deleted = exit === 'Закрыть форму';
+  const change = deleted ? await page.request.delete(url, { headers })
+    : await page.request.patch(url, { headers, data: { title } });
+  expect(change.status()).toBe(deleted ? 204 : 200);
+  await returnToTab(page);
+  if (deleted) await trigger.waitFor({ state: 'detached' });
+  else await trigger.getByText(title, { exact: true }).waitFor({ state: 'attached' });
+
+  if (exit === 'Escape') {
+    const [conflict] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'DELETE'),
+      removal.getByRole('button', { name: 'Удалить', exact: true }).press('Enter'),
+    ]);
+    expect(conflict.status()).toBe(412);
+    await removal.getByRole('button', { name: 'Удалить актуальную версию' }).waitFor();
+    await page.keyboard.press('Escape');
+  } else await removal.getByRole('button', { name: exit, exact: true }).press('Enter');
+  await removal.waitFor({ state: 'hidden' });
+  if (deleted) {
+    expect(await page.locator(`.calendar-day[data-day="${date}"]`).evaluate(day => day.matches(':focus-visible'))).toBe(true);
+  } else {
+    expect(await trigger.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    expect(await isVisibleInScrollport(trigger, '#calendar-preview')).toBe(true);
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: title, exact: true }).waitFor();
+  }
+}, 30_000);
+
+test('an agenda task stays focused when stale versions prevent opening removal', async () => {
+  const { plannerId, project } = await seedLinks();
+  const task = await databaseClient.task.create({
+    data: { plannerId, projectId: project.id, title: 'Разобрать записи', date: new Date(date) },
+  });
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Проекты');
+  await page.route('**/api/planner', route => route.abort());
+  await removeFromSection(page, 'Удалить проект');
+  await section(page, 'Календарь');
+  await selectDay(page);
+  const trigger = page.locator(`#preview-agenda [data-task="${task.id}"]`);
+  await trigger.press('Enter');
+  const card = page.getByRole('dialog', { name: task.title, exact: true });
+  await card.getByRole('button', { name: 'Удалить задачу' }).press('Enter');
+  await page.getByText('Обновляем список задач. После загрузки повторите действие.').waitFor();
+  expect(await page.getByRole('dialog').count()).toBe(0);
+  expect(await trigger.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  await page.keyboard.press('Enter');
+  await card.waitFor();
+}, 30_000);
+
 for (const surface of ['grid', 'agenda']) {
   test(`keeps calendar ${surface} task focus during refresh and returns to its trigger`, async () => {
     const other = await newPage();
@@ -778,6 +916,39 @@ for (const removing of [false, true]) {
       else expect(saved).toMatchObject({ title: updatedTitle, description: 'Мой черновик', version: 4 });
     }, 30_000);
   }
+}
+
+for (const last of [false, true]) {
+  test(`canceling removal of a remotely deleted task returns focus to the ${last ? 'empty list' : 'neighbor'}`, async () => {
+    const records = await seedPrimaryList('tasks', last ? ['Бета'] : ['Альфа', 'Бета', 'Гамма']);
+    const page = await newPage();
+    await openPlanner(page);
+    await section(page, 'Задачи');
+    const list = page.getByRole('region', { name: 'Список задач' });
+    await list.getByRole('button', { name: 'Бета' }).press('Enter');
+    await page.getByRole('button', { name: 'Удалить задачу', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Удалить задачу «Бета»?' });
+    await dialog.waitFor();
+    const removed = records.find(record => record.name === 'Бета')!;
+    const url = new URL('/api/tasks/' + removed.id, server.url).href;
+    expect((await page.request.delete(url, { headers: { 'If-Match': '"1"' } })).status()).toBe(204);
+    if (last) {
+      const rejected = page.waitForResponse(url);
+      await dialog.getByRole('button', { name: 'Удалить', exact: true }).press('Enter');
+      expect((await rejected).status()).toBe(412);
+      await dialog.getByRole('alert').waitFor();
+      await page.keyboard.press('Escape');
+    } else {
+      await returnToTab(page);
+      await page.locator(`.tasks-list [data-task-id="${removed.id}"]`).waitFor({ state: 'detached' });
+      await dialog.getByRole('button', { name: 'Отмена' }).press('Enter');
+    }
+    await dialog.waitFor({ state: 'hidden' });
+    const target = last ? list : list.getByRole('button', { name: 'Гамма', pressed: true });
+    expect(await target.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await page.getByRole('dialog', { name: /Удалить задачу/ }).count()).toBe(0);
+  }, 30_000);
 }
 
 test('task editor discards only after confirmation and confirmed delete clears views', async () => {

@@ -46,7 +46,8 @@
   const data = window.plannerData;
   const card = window.createPlannerTaskCard(planner, ganesha,
     (tag, task) => navigateSection('tasks', { tag, task: task.id }),
-    task => creation.openEdit('tasks', task), task => creation.openRemoval('tasks', task), navigateSection);
+    (task, restoreFocus) => creation.openEdit('tasks', task, restoreFocus),
+    (task, restoreFocus) => creation.openRemoval('tasks', task, restoreFocus, restoreFocus), navigateSection);
   const calendar = window.createPlannerCalendar(sectionTitle, card.open, data.entries);
   const entryKinds = { task: 'tasks', project: 'projects', person: 'people' };
   const selectionProperties = { tasks: 'task', projects: 'project', people: 'person' };

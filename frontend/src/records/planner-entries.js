@@ -431,17 +431,26 @@
       return false;
     }
 
-    function openEdit(collection, entry) {
-      if (!canChangeEntry(collection)) return;
+    function openEdit(collection, entry, restoreFocus) {
+      if (!canChangeEntry(collection)) {
+        restoreFocus?.();
+        return;
+      }
       leaveDraft(() => {
         const form = makeForm(collection, entry);
-        trackDraft(form, () => dialog.close());
+        trackDraft(form, () => {
+          dialog.close();
+          restoreFocus?.(dialog);
+        });
         showDialog(captions[collection].edit, form, form.elements.namedItem('title'));
       });
     }
 
-    function openRemoval(collection, entry, onRemoved) {
-      if (!canChangeEntry(collection)) return;
+    function openRemoval(collection, entry, onRemoved, onCancel) {
+      if (!canChangeEntry(collection)) {
+        onCancel?.();
+        return;
+      }
       leaveDraft(() => {
         const form = removalTemplate.content.firstElementChild.cloneNode(true);
         const cancel = form.querySelector('[data-entry-cancel]');
@@ -454,7 +463,11 @@
           'У связанных задач очистится соответствующее поле.';
         let conflict;
 
-        cancel.addEventListener('click', () => dialog.close());
+        function closeRemoval(restoreFocus) {
+          dialog.close();
+          restoreFocus?.(dialog);
+        }
+        cancel.addEventListener('click', () => closeRemoval(onCancel));
         form.addEventListener('submit', async event => {
           event.preventDefault();
           const expected = conflict ? conflict.current : entry;
@@ -462,8 +475,7 @@
           removing = submit.disabled = cancel.disabled = true;
           try {
             await window.plannerData.writeRecord(collection, undefined, expected);
-            dialog.close();
-            onRemoved?.(dialog);
+            closeRemoval(onRemoved);
             notify(caption.removed);
           } catch (problem) {
             error.textContent = problem.message;
@@ -522,9 +534,7 @@
 
     function closeDialog(event) {
       event.preventDefault();
-      if (removing) return;
-      if (draft?.form.parentElement === dialog) leaveDraft();
-      else dialog.close();
+      dialog.querySelector('form [data-entry-cancel]').click();
     }
 
     dialog.addEventListener('close', () => {
