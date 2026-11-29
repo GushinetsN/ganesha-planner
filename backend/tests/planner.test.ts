@@ -198,6 +198,25 @@ function changeTask(id: string, version: number, patch?: Record<string, unknown>
   });
 }
 
+test('task writes reject a NUL in a tag without changing stored data', async () => {
+  const body = { requestId: crypto.randomUUID(), title: 'Проверка символов метки' };
+  const invalidTags = ['A\0B'];
+  const create = await postTask({ ...body, tags: invalidTags });
+  expect(create.status).toBe(422);
+  expect(apiErrorSchema.parse(await create.json()).error.code).toBe('invalid_task');
+  expect(await api.db.task.count({ where: { title: body.title } })).toBe(0);
+
+  const tags = [String.raw`A\u0000B`];
+  const valid = await postTask({ ...body, tags });
+  expect(valid.status).toBe(201);
+  const task = taskSchema.parse(await valid.json());
+  const patch = await changeTask(task.id, task.version, { tags: invalidTags });
+  expect(patch.status).toBe(422);
+  expect(apiErrorSchema.parse(await patch.json()).error.code).toBe('invalid_task');
+  expect(await api.db.task.findUniqueOrThrow({ where: { id: task.id } }))
+    .toMatchObject({ tags, version: task.version });
+});
+
 test('PATCH applies only supplied fields and validates the resulting schedule', async () => {
   const fields = { title: 'Изменить задачу', date: '2026-11-29', time: '15:05', tags: ['метка'] };
   const task = taskSchema.parse(await (await postTask({ requestId: crypto.randomUUID(), ...fields })).json());

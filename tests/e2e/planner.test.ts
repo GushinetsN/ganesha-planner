@@ -1540,7 +1540,7 @@ test('a task rebase preserves server title and tags when only the description ch
   await form.getByText('Актуальная запись', { exact: true }).click();
   await form.getByRole('button', { name: 'Использовать актуальную версию' }).click();
   expect(await form.getByLabel('Название').inputValue()).toBe('ПланРепетиция');
-  expect(await form.getByLabel('Метки через запятую').inputValue()).toBe('План, этап 1, срочно, срочно');
+  expect(await form.getByLabel('Метки через запятую').inputValue()).toBe('"План, этап 1", срочно, срочно');
   expect(await form.getByLabel('Описание').inputValue()).toBe(description);
 
   const [saved] = await Promise.all([
@@ -1552,6 +1552,70 @@ test('a task rebase preserves server title and tags when only the description ch
   await form.waitFor({ state: 'hidden' });
   expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } }))
     .toMatchObject({ title, description, tags });
+}, 30_000);
+
+test('appending a task tag preserves imported tags through a conflict and retry', async () => {
+  const task = await seedTask('Задача с составными метками');
+  const page = await newPage();
+  const url = new URL('/api/tasks/' + task.id, server.url).href;
+  const tags = ['План, этап 1', 'срочно', 'срочно', '"сдать"', 'первая\r\nвторая',
+    'CR\rи LF\nв одной метке', 'буквально "␍ и "␊', '␊␍'];
+  const seeded = await page.request.patch(url, { headers: { 'If-Match': '"1"' }, data: { tags } });
+  expect(seeded.status()).toBe(200);
+
+  await openPlanner(page);
+  await section(page, 'Задачи');
+  const form = await editTask(page);
+  const field = form.getByLabel('Метки через запятую');
+  await field.press('End');
+  await field.pressSequentially(', документы, "A\\u0000B", "Сдать ""версию"", сегодня"');
+  const expectedTags = [...tags, 'документы', String.raw`A\u0000B`, 'Сдать "версию", сегодня'];
+  const edited = await field.inputValue();
+
+  await form.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await page.getByRole('button', { name: 'Продолжить редактирование' }).click();
+  expect(await field.inputValue()).toBe(edited);
+
+  const description = 'Актуальное описание из другого профиля';
+  const remote = await page.request.patch(url, { headers: { 'If-Match': '"2"' }, data: { description } });
+  expect(remote.status()).toBe(200);
+
+  const save = form.getByRole('button', { name: 'Сохранить', exact: true });
+  const patchResponse = () => page.waitForResponse(response =>
+    response.url() === url && response.request().method() === 'PATCH');
+  const [conflict] = await Promise.all([patchResponse(), save.click()]);
+  expect(conflict.status()).toBe(412);
+  expect(conflict.request().postDataJSON()).toEqual({ tags: expectedTags });
+  expect(await field.inputValue()).toBe(edited);
+
+  await form.getByText('Актуальная запись', { exact: true }).click();
+  await form.getByRole('button', { name: 'Использовать актуальную версию' }).click();
+  expect(await form.getByLabel('Описание').inputValue()).toBe(description);
+  const [saved] = await Promise.all([patchResponse(), save.click()]);
+  expect(saved.status()).toBe(200);
+  expect(saved.request().postDataJSON()).toEqual({ tags: expectedTags });
+  await form.waitFor({ state: 'hidden' });
+  expect(await databaseClient.task.findUniqueOrThrow({ where: { id: task.id } }))
+    .toMatchObject({ description, tags: expectedTags });
+}, 30_000);
+
+test('task tags can be entered up to the API limit with a quoted path and comma', async () => {
+  const page = await newPage(true);
+  await openPlanner(page);
+  const title = 'Метки на границе лимита';
+  const form = await openTaskForm(page, title);
+  const field = form.getByLabel('Метки через запятую');
+  expect(await field.evaluate(input =>
+    document.getElementById(input.getAttribute('aria-describedby') ?? '')?.textContent))
+    .toContain('Кавычку внутри метки удвойте');
+  const plain = 'а'.repeat(134);
+  await field.fill(plain);
+  await field.press('End');
+  await field.pressSequentially(String.raw`, "C:\new, stage 1"`);
+  await form.getByRole('button', { name: 'Создать', exact: true }).click();
+  await form.waitFor({ state: 'hidden' });
+  const task = await databaseClient.task.findFirstOrThrow({ where: { title } });
+  expect(task.tags).toEqual([plain, String.raw`C:\new, stage 1`]);
 }, 30_000);
 
 for (const [collection, sectionName, editor, field, label] of [

@@ -131,6 +131,32 @@
     }
     data.subscribe(refreshDraftContext);
 
+    // Text inputs strip CR and LF. Inside quotes, keep them as quote-prefixed control pictures.
+    const tagEscapeCodes = { '"': '"', '\r': '␍', '\n': '␊' };
+    const tagEscapeValues = { '"': '"', '␍': '\r', '␊': '\n' };
+
+    function formatTags(tags) {
+      return tags.map(tag => /[",\r\n]/.test(tag)
+        ? '"' + tag.replace(/["\r\n]/g, char => '"' + tagEscapeCodes[char]) + '"'
+        : tag).join(', ');
+    }
+
+    function parseTags(text) {
+      const tags = [];
+      const input = text.trim();
+      const fields = /("(?:[^"]|"["␍␊])*"\s*|[^",\s][^,]*)?(?:,\s*|$)/gy;
+      while (fields.lastIndex < input.length) {
+        const match = fields.exec(input);
+        if (!match) return null;
+        const field = (match[1] ?? '').trim();
+        const tag = field.startsWith('"')
+          ? field.slice(1, -1).replace(/"(["␍␊])/g, (_, code) => tagEscapeValues[code]).trim()
+          : field;
+        if (tag) tags.push(tag);
+      }
+      return tags;
+    }
+
     function valuesFor(collection, form) {
       const fields = new FormData(form);
       const rendered = renderedValues.get(form);
@@ -138,7 +164,8 @@
         const field = controlNames[key] ?? key;
         const text = fields.get(field);
         if (rendered?.fields.get(field) === text) return rendered.values[key];
-        if (key === 'tags') return [...new Set(text.split(',').map(tag => tag.trim()).filter(Boolean))];
+        // Keep unfinished quoted input as text so it stays in the draft.
+        if (key === 'tags') return parseTags(text) ?? text;
         return text;
       }
       if (collection === 'projects') return { title: read('title'), description: read('description') };
@@ -175,7 +202,7 @@
             ![...control.options].some(option => option.value === value)) {
           control.append(new Option(value, value));
         }
-        control.value = key === 'tags' ? value.join(', ') : value ?? '';
+        control.value = key === 'tags' && Array.isArray(value) ? formatTags(value) : value ?? '';
       }
       if (collection === 'tasks') refreshChoices(form, baseline);
       // Form controls can normalize text when displaying a stored value.
@@ -202,7 +229,7 @@
           ['Дата', entry.date], ['Время', entry.time],
           ['Проект', referenceLabel(projects, entry.projectId)],
           ['Ответственный', referenceLabel(people, entry.ownerId)],
-          ['Метки', entry.tags.join(', ')],
+          ['Метки', formatTags(entry.tags)],
         );
       }
       if (collection === 'people') fields.push(['Роль', entry.role], ['Аватар', avatars.labels[entry.avatar] ?? 'Инициалы']);
@@ -279,6 +306,9 @@
       }
 
       if (collection === 'tasks') {
+        const hint = form.querySelector('[data-tags-hint]');
+        hint.id = editing ? 'edit-task-tags-hint' : 'create-task-tags-hint';
+        form.elements.namedItem('tags').setAttribute('aria-describedby', hint.id);
         refreshChoices(form);
         for (const select of form.querySelectorAll('[name="project"], [name="owner"]')) {
           select.addEventListener('change', refreshDraftContext);
@@ -327,6 +357,12 @@
         let payload = draft.retryPayload;
         if (!draft.confirmedId && !payload) {
           const values = formValues(form);
+          if (typeof values.tags === 'string') {
+            error.textContent = 'Проверьте, закрыты ли кавычки. Кавычку внутри метки удвойте.';
+            error.hidden = false;
+            form.elements.namedItem('tags').focus();
+            return;
+          }
           payload = editing
             ? changesSince(values, draft.initial)
             : { ...values, requestId: requestId ??= crypto.randomUUID() };

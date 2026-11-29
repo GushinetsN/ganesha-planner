@@ -75,7 +75,8 @@ const taskFields = z.object({
   description: z.string().trim().max(1200, 'В описании должно быть не более 1200 символов.'),
   date: localDateSchema.nullable(),
   time: localTimeSchema.nullable(),
-  tags: z.array(z.string().trim().min(1, 'Укажите непустую метку.'))
+  tags: z.array(z.string().trim().min(1, 'Укажите непустую метку.')
+    .refine(tag => !tag.includes('\0'), 'Уберите нулевой символ из метки.'))
     .refine(tags => tags.join(',').length <= 150, 'В метках должно быть не более 150 символов.'),
   projectId: z.uuid({ error: 'Некорректный проект.' }).nullable(),
   ownerId: z.uuid({ error: 'Некорректный ответственный.' }).nullable(),
