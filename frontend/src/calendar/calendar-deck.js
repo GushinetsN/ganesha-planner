@@ -43,6 +43,15 @@
     return controller;
   }
 
+  function finishChoice(restoreFocus) {
+    const { slot, interaction } = choosing;
+    const active = document.activeElement;
+    const restore = restoreFocus && !interaction.signal.aborted && (active === document.body || active === slot);
+    interaction.abort();
+    choosing = undefined;
+    return restore ? slot : undefined;
+  }
+
   function restoreDeckFocus(slot) {
     if (pendingFocus?.interaction.signal.aborted) pendingFocus = undefined;
     const returnSlot = slot ?? pendingFocus?.slot;
@@ -62,17 +71,21 @@
     const { today, dailyCardId } = snapshot;
     const active = document.activeElement;
     const closing = dialog.open && today !== openedDate;
-    if (dailyCardId && !deck.hidden && deck.contains(active)) returnSlot = active;
+    // A draw started on an expired snapshot gets its day from the next fresh snapshot.
+    if (choosing && !choosing.date && data.isCurrentDate(today)) choosing.date = today;
+    if (choosing?.date && choosing.date !== today) returnSlot = finishChoice(true);
+    else if (dailyCardId && !deck.hidden && deck.contains(active)) returnSlot = active;
     if (!dailyCardId && (active === daily || closing && dialog.contains(active))) returnSlot = slots[0];
     const card = cards?.get(dailyCardId);
     deck.hidden = Boolean(dailyCardId);
     daily.hidden = !card;
+    if (dailyCardId && failure?.unconfirmedPick) failure = undefined;
     if (card) {
       if (daily.dataset.card !== card.id) thumbnail.src = artworkUrl(card);
       daily.dataset.card = card.id;
       daily.setAttribute('aria-label', `Открыть карту дня «${card.title}»`);
     }
-    const busy = choosing === today;
+    const busy = Boolean(choosing);
     for (const slot of slots) slot.disabled = busy;
     if (closing) dialog.close();
     if (!busy) restoreDeckFocus(returnSlot);
@@ -142,21 +155,22 @@
   for (const [position, slot] of slots.entries()) {
     slot.addEventListener('click', async () => {
       const snapshot = data.state().snapshot;
-      if (!snapshot || snapshot.dailyCardId || choosing === snapshot.today) return;
-      const date = snapshot.today;
-      choosing = date;
+      if (!snapshot || snapshot.dailyCardId || choosing) return;
+      const choice = { date: null, slot, interaction: abortOnInteraction() };
+      choosing = choice;
       failure = undefined;
       paintDay();
-      const draw = abortOnInteraction();
+      let selection;
       try {
-        const selection = await data.chooseDailyCard(position);
-        if (selection) await showCard(selection, draw.signal);
+        selection = await data.chooseDailyCard(position);
+        if (selection) await showCard(selection, choice.interaction.signal);
       } catch (problem) {
-        if (date === data.state().snapshot?.today) failure = { date, message: problem.message };
+        const current = data.state().snapshot;
+        if (choosing === choice && (selection || !current.dailyCardId)) {
+          failure = { date: current.today, message: problem.message, unconfirmedPick: !selection };
+        }
       } finally {
-        draw.abort();
-        if (choosing === date) choosing = undefined;
-        paintDay();
+        if (choosing === choice) paintDay(finishChoice(!selection));
       }
     });
   }

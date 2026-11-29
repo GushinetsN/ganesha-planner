@@ -2324,6 +2324,165 @@ test('the deck explains how to draw with keyboard or mouse and sizes the card fo
   }
 }, 30_000);
 
+test('a failed daily card can be retried from the same card back with Enter', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const middle = pickCard(page, 'среднюю');
+  const release = Promise.withResolvers<void>();
+  const positions: number[] = [];
+  await page.route('**/api/daily-card', async route => {
+    positions.push(route.request().postDataJSON().position);
+    if (positions.length === 1) {
+      await release.promise;
+      await route.abort();
+    } else {
+      await route.continue();
+    }
+  });
+
+  await pickCard(page, 'левую').focus();
+  await page.keyboard.press('Tab');
+  expect(await middle.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  try {
+    await Promise.all([page.waitForRequest('**/api/daily-card'), page.keyboard.press('Enter')]);
+    await page.getByText('Открываем карту…', { exact: true }).waitFor();
+    await page.keyboard.press('Enter');
+  } finally {
+    release.resolve();
+  }
+
+  await page.getByText('Не удалось связаться с сервером ежедневника.', { exact: true }).waitFor();
+  expect(positions).toEqual([1]);
+  expect(await middle.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: 'Метафорическая карта' }).waitFor();
+  expect(positions).toEqual([1, 1]);
+}, 30_000);
+
+test.each(['catalog ready', 'catalog pending', 'month picker', 'catalog unavailable'] as const)(
+  'a snapshot confirms a lost daily card response with %s', async scenario => {
+    const page = await newPage();
+    await openPlanner(page);
+    const saved = Promise.withResolvers<string>();
+    const releasePost = Promise.withResolvers<void>();
+    const releaseCatalog = Promise.withResolvers<void>();
+    let posts = 0;
+    await page.route('**/api/daily-card', async route => {
+      ++posts;
+      const response = await route.fetch();
+      saved.resolve((await response.json()).cardId);
+      await releasePost.promise;
+      await route.abort();
+    });
+    await page.route('**/cards.json', async route => {
+      await releaseCatalog.promise;
+      if (scenario === 'catalog unavailable') await route.abort();
+      else await route.continue();
+    });
+
+    const thumbnail = page.locator('.deck-daily-card');
+    const status = page.locator('#deck-status');
+    const month = page.getByRole('combobox', { name: 'Месяц' });
+    try {
+      await pickCard(page, 'среднюю').press('Enter');
+      const cardId = await saved.promise;
+      const [snapshot] = await Promise.all([
+        page.waitForResponse('**/api/planner'), page.waitForRequest('**/cards.json'), returnToTab(page),
+      ]);
+      expect((await snapshot.json()).dailyCardId).toBe(cardId);
+      if (scenario === 'catalog ready' || scenario === 'catalog unavailable') {
+        releaseCatalog.resolve();
+        if (scenario === 'catalog ready') await thumbnail.waitFor();
+        else await page.getByText('Не удалось загрузить колоду. Обновите страницу.').waitFor();
+      }
+      releasePost.resolve();
+      await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('.calendar-deck button')!.disabled);
+      if (scenario === 'month picker') {
+        await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+        await month.selectOption({ label: 'Декабрь' });
+      }
+      releaseCatalog.resolve();
+      if (scenario === 'catalog unavailable') {
+        expect(await status.innerText()).toBe('Не удалось загрузить колоду. Обновите страницу.');
+      } else {
+        await thumbnail.waitFor();
+        expect(await status.textContent()).toBe('');
+        expect(await thumbnail.getAttribute('data-card')).toBe(cardId);
+        if (scenario === 'month picker') {
+          expect(await month.evaluate(field => field === document.activeElement)).toBe(true);
+          expect(await month.inputValue()).toBe('11');
+        } else {
+          expect(await thumbnail.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+          await page.keyboard.press('Enter');
+          await page.getByRole('dialog', { name: 'Метафорическая карта' }).waitFor();
+        }
+      }
+      expect(posts).toBe(1);
+    } finally {
+      releaseCatalog.resolve();
+      releasePost.resolve();
+    }
+  }, 30_000,
+);
+
+test('a confirmed daily card reports a missing catalog entry', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  await page.route('**/cards.json', route => route.fulfill({ json: [] }));
+  const picked = await chooseCard(page, 'левую');
+  expect(picked.date).toBe(today);
+  await page.getByText('Карты нет в каталоге.', { exact: true }).waitFor();
+}, 30_000);
+
+test('a later snapshot clears the daily card error when the catalog is already loaded', async () => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  await openPlanner(page);
+  await chooseCard(page, 'правую');
+  const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+  await dialog.waitFor();
+  serverTime = afterMidnight;
+  await page.clock.runFor(4000);
+  await dialog.waitFor({ state: 'hidden' });
+
+  await page.route('**/api/daily-card', async route => {
+    expect((await route.fetch()).status()).toBe(200);
+    await route.abort();
+  }, { times: 1 });
+  await pickCard(page, 'среднюю').press('Enter');
+  await page.getByText('Не удалось связаться с сервером ежедневника.').waitFor();
+  await returnToTab(page);
+  const thumbnail = page.getByRole('button', { name: /Открыть карту дня/ });
+  await thumbnail.waitFor();
+  expect(await page.locator('#deck-status').textContent()).toBe('');
+  expect(await thumbnail.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+}, 30_000);
+
+test('a failed daily card preserves the month chosen while the request was pending', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/daily-card', async route => {
+    await release.promise;
+    await route.abort();
+  }, { times: 1 });
+
+  try {
+    await Promise.all([page.waitForRequest('**/api/daily-card'), pickCard(page, 'среднюю').press('Enter')]);
+    await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+    const jump = page.getByRole('dialog', { name: 'Выбрать месяц и год' });
+    await jump.getByRole('combobox', { name: 'Месяц' }).selectOption({ label: 'Декабрь' });
+    await jump.getByRole('button', { name: 'Показать' }).press('Enter');
+  } finally {
+    release.resolve();
+  }
+
+  await page.getByText('Не удалось связаться с сервером ежедневника.', { exact: true }).waitFor();
+  const december = page.getByRole('button', { name: 'Декабрь 2026', exact: true });
+  expect(await december.evaluate(button => button === document.activeElement)).toBe(true);
+}, 30_000);
+
 test('different picks in two profiles open one saved illustration and story', async () => {
   const phone = await newPage(true);
   const desktop = await newPage();
@@ -2437,37 +2596,141 @@ test('a delayed daily card leaves the month dialog and its focused selection in 
   }
 }, 30_000);
 
-test('a delayed selection for yesterday cannot be shown after midnight', async () => {
+test.each(['updated', 'offline', 'month picker'])('a failed draw precedes a delayed midnight snapshot with %s', async state => {
+  serverTime = beforeMidnight;
+  const page = await newPage();
+  await installBeforeMidnight(page);
+  await openPlanner(page);
+  const draw = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  let posts = 0;
+  await page.route('**/api/daily-card', async route => {
+    if (++posts > 1) return route.continue();
+    await draw.promise;
+    await route.abort();
+  });
+  await page.route('**/api/planner', async route => {
+    await read.promise;
+    if (state === 'offline') await route.abort();
+    else await route.continue();
+  });
+
+  const middle = pickCard(page, 'среднюю');
+  const month = page.getByRole('combobox', { name: 'Месяц' });
+  try {
+    await Promise.all([page.waitForRequest('**/api/daily-card'), middle.press('Enter')]);
+    serverTime = afterMidnight;
+    await Promise.all([page.waitForRequest('**/api/planner'), page.clock.runFor(4000)]);
+    if (state === 'month picker') {
+      await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+      await month.selectOption({ label: 'Декабрь' });
+    }
+    draw.resolve();
+    await page.getByText('Не удалось связаться с сервером ежедневника.', { exact: true }).waitFor();
+    read.resolve();
+    if (state === 'offline') await page.getByRole('button', { name: 'Повторить загрузку' }).waitFor();
+    else await page.locator(`.calendar-day[data-day="${date}"][aria-current="date"]`).waitFor();
+    await page.unroute('**/api/planner');
+
+    if (state === 'month picker') {
+      expect(await month.evaluate(field => field === document.activeElement)).toBe(true);
+      expect(await month.inputValue()).toBe('11');
+    } else {
+      expect(await middle.isEnabled()).toBe(true);
+      expect(await middle.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+      const [retry] = await Promise.all([page.waitForResponse('**/api/daily-card'), page.keyboard.press('Enter')]);
+      expect(retry.request().postDataJSON()).toEqual({ position: 1 });
+      const saved = await retry.json();
+      expect(saved.date).toBe(date);
+      const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+      await dialog.waitFor();
+      const thumbnail = page.locator('.deck-daily-card');
+      expect(await thumbnail.getAttribute('data-card')).toBe(saved.cardId);
+      expect(await dialog.locator('.deck-picture img').getAttribute('src')).toBe(await thumbnail.locator('img').getAttribute('src'));
+    }
+    expect(posts).toBe(state === 'month picker' ? 1 : 2);
+  } finally {
+    draw.resolve();
+    read.resolve();
+  }
+}, 30_000);
+
+test.each(['unpicked', 'already picked', 'month picker'])('a delayed selection for yesterday crosses midnight with %s', async state => {
   serverTime = beforeMidnight;
   const page = await newPage();
   await installBeforeMidnight(page);
   await openPlanner(page);
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
+  const releaseToday = Promise.withResolvers<void>();
+  let posts = 0;
   await page.route('**/api/daily-card', async route => {
+    if (++posts > 1) {
+      await releaseToday.promise;
+      return route.continue();
+    }
     const response = await route.fetch();
     expect(response.status()).toBe(200);
     expect((await response.json()).date).toBe(today);
     held.resolve();
     await release.promise;
     await route.fulfill({ response });
-  }, { times: 1 });
+  });
 
   try {
-    await pickCard(page, 'левую').click();
+    const middle = pickCard(page, 'среднюю');
+    const month = page.getByRole('combobox', { name: 'Месяц' });
+    const dialog = page.getByRole('dialog', { name: 'Метафорическая карта' });
+    const thumbnail = page.locator('.deck-daily-card');
+    await middle.press('Enter');
     await held.promise;
+    if (state === 'month picker') {
+      await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+      await month.selectOption({ label: 'Декабрь' });
+    }
     serverTime = afterMidnight;
+    if (state === 'already picked') {
+      const saved = await page.request.post(new URL('/api/daily-card', server.url).href, { data: { position: 2 } });
+      expect((await saved.json()).date).toBe(date);
+    }
     await page.clock.runFor(4000);
     await page.locator(`.calendar-day[data-day="${date}"][aria-current="date"]`).waitFor();
-    const delivered = page.waitForResponse('**/api/daily-card');
+    if (state !== 'month picker') {
+      const control = state === 'already picked' ? thumbnail : middle;
+      await control.waitFor();
+      expect(await control.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+      if (state === 'unpicked') {
+        await Promise.all([page.waitForRequest('**/api/daily-card'), page.keyboard.press('Enter')]);
+      } else {
+        await page.keyboard.press('Enter');
+        await dialog.waitFor();
+      }
+    }
+    const reread = page.waitForResponse('**/api/planner');
     release.resolve();
-    expect((await delivered).status()).toBe(200);
-    const next = await chooseCard(page, 'правую');
-    expect(next.date).toBe(date);
-    await page.locator(`.deck-daily-card[data-card="${next.cardId}"]`).waitFor({ state: 'attached' });
-    expect(await databaseClient.dailyCard.count()).toBe(2);
+    expect((await (await reread).json()).today).toBe(date);
+    if (state === 'month picker') {
+      expect(await month.evaluate(field => field === document.activeElement)).toBe(true);
+      expect(await month.inputValue()).toBe('11');
+      expect(await dialog.isVisible()).toBe(false);
+    } else {
+      if (state === 'unpicked') {
+        expect(await middle.isDisabled()).toBe(true);
+        expect(await dialog.isVisible()).toBe(false);
+        await page.keyboard.press('Enter');
+        releaseToday.resolve();
+      }
+      await dialog.waitFor();
+      const saved = await databaseClient.dailyCard.findFirstOrThrow({ where: { date: new Date(date) } });
+      expect(await thumbnail.getAttribute('data-card')).toBe(saved.cardId);
+      const title = await dialog.locator('#deck-card-title').textContent();
+      expect(await thumbnail.getAttribute('aria-label')).toBe(`Открыть карту дня «${title}»`);
+    }
+    expect(posts).toBe(state === 'unpicked' ? 2 : 1);
+    expect(await databaseClient.dailyCard.count()).toBe(state === 'month picker' ? 1 : 2);
   } finally {
     release.resolve();
+    releaseToday.resolve();
   }
 }, 30_000);
 
