@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { createApp } from '../../backend/src/app';
 import { createDatabase } from '../../backend/src/db/client';
 import { testDatabase } from '../../backend/tests/database';
@@ -246,6 +246,249 @@ test('an already-open profile sees one timed task on return and after API restar
   await desktop.locator('#planner-load').waitFor({ state: 'hidden' });
   await selectDay(desktop);
   await desktop.locator('#preview-agenda').getByText(title, { exact: true }).waitFor();
+}, 30_000);
+
+async function createRemoteCalendarTask(page: Page, title: string, date: string) {
+  const response = await page.request.post(new URL('/api/tasks', server.url).href, {
+    data: { requestId: crypto.randomUUID(), title, date },
+  });
+  expect(response.status()).toBe(201);
+  return await response.json() as { id: string; version: number };
+}
+
+function isVisibleInScrollport(locator: Locator, scrollport: string) {
+  return locator.evaluate((element, selector) => {
+    const container = element.closest<HTMLElement>(selector)!;
+    const bounds = container.getBoundingClientRect();
+    const top = bounds.top + container.clientTop;
+    const left = bounds.left + container.clientLeft;
+    const item = element.getBoundingClientRect();
+    return item.top >= Math.max(0, top) - 1 && item.left >= Math.max(0, left) - 1 &&
+      item.bottom <= Math.min(innerHeight, top + container.clientHeight) + 1 &&
+      item.right <= Math.min(innerWidth, left + container.clientWidth) + 1;
+  }, scrollport);
+}
+
+test('keeps the rescheduled agenda button visible on refresh and after Escape', async () => {
+  const other = await newPage();
+  const page = await newPage(true);
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const fields = { plannerId, date: new Date(date) };
+  const title = 'Заказать бумагу';
+  const task = await databaseClient.task.create({ data: {
+    ...fields, title, time: new Date('1970-01-01T07:00:00Z'),
+  } });
+  await databaseClient.task.createMany({ data: Array.from({ length: 12 }, (_, index) => ({
+    ...fields, title: `Поручение ${index + 1}`, time: new Date(Date.UTC(1970, 0, 1, index + 8)),
+  })) });
+  const taskUrl = new URL('/api/tasks/' + task.id, server.url).href;
+  async function changeTime(time: string, version: number) {
+    const changed = await other.request.patch(taskUrl, {
+      headers: { 'If-Match': `"${version}"` }, data: { time },
+    });
+    expect(changed.status()).toBe(200);
+    return (await changed.json()).version as number;
+  }
+
+  await openPlanner(page);
+  await selectDay(page);
+  const preview = page.locator('#calendar-preview');
+  const trigger = preview.getByRole('button', { name: new RegExp(title) });
+  const scrollTop = () => preview.evaluate(element => element.scrollTop);
+  await page.getByRole('button', { name: 'Выбрать правую карту' }).press('Tab');
+  await trigger.and(page.locator(':focus')).waitFor();
+  expect(await isVisibleInScrollport(trigger, '#calendar-preview')).toBe(true);
+  const before = await scrollTop();
+
+  await createRemoteCalendarTask(other, 'Смета на сегодня', today);
+  await returnToTab(page);
+  await page.locator('.calendar-entry').getByText('Смета на сегодня', { exact: true }).waitFor();
+  expect(await scrollTop()).toBe(before);
+
+  const laterVersion = await changeTime('23:00', task.version);
+  await returnToTab(page);
+  await trigger.getByText('23:00', { exact: true }).waitFor();
+  expect(await trigger.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await isVisibleInScrollport(trigger, '#calendar-preview')).toBe(true);
+  const bottom = await scrollTop();
+  expect(bottom).toBeGreaterThan(before);
+
+  await page.keyboard.press('Enter');
+  const card = page.getByRole('dialog', { name: title, exact: true });
+  await card.waitFor();
+  await changeTime('07:00', laterVersion);
+  await returnToTab(page);
+  await card.getByText(/07:00/).waitFor();
+  expect(await scrollTop()).toBe(bottom);
+  await page.keyboard.press('Escape');
+  await trigger.and(page.locator(':focus')).waitFor();
+  expect(await isVisibleInScrollport(trigger, '#calendar-preview')).toBe(true);
+}, 30_000);
+
+for (const surface of ['grid', 'agenda']) {
+  test(`keeps calendar ${surface} task focus during refresh and returns to its trigger`, async () => {
+    const other = await newPage();
+    const page = await newPage();
+    const taskTitle = 'Встреча с редактором';
+    const task = await createRemoteCalendarTask(other, taskTitle, date);
+    await openPlanner(page);
+    await selectDay(page);
+    const day = page.locator(`.calendar-day[data-day="${date}"]`);
+    const area = page.locator(surface === 'grid' ? '.calendar-grid' : '#preview-agenda');
+    const trigger = area.getByRole('button', { name: new RegExp('^' + taskTitle) });
+    if (surface === 'grid') await page.keyboard.press('Tab');
+    else await page.getByRole('button', { name: 'Выбрать правую карту' }).press('Tab');
+    expect(await trigger.evaluate(button => button === document.activeElement)).toBe(true);
+
+    const remote = await createRemoteCalendarTask(other, 'Черновик отчёта', today);
+    await returnToTab(page);
+    await page.locator('.calendar-entry').getByText('Черновик отчёта', { exact: true }).waitFor();
+    expect(await trigger.evaluate(button => button === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
+    const card = page.getByRole('dialog', { name: taskTitle, exact: true });
+    await card.waitFor();
+
+    const changed = await other.request.patch(new URL('/api/tasks/' + remote.id, server.url).href, {
+      headers: { 'If-Match': `"${remote.version}"` }, data: { title: 'Отчёт готов' },
+    });
+    expect(changed.status()).toBe(200);
+    await returnToTab(page);
+    await page.locator('.calendar-entry').getByText('Отчёт готов', { exact: true }).waitFor();
+    const close = card.getByRole('button', { name: 'Закрыть карточку' });
+    expect(await close.evaluate(button => button === document.activeElement)).toBe(true);
+    await page.keyboard.press('Escape');
+    await trigger.and(page.locator(':focus')).waitFor();
+
+    if (surface === 'grid') {
+      await page.keyboard.press('Enter');
+      await card.waitFor();
+    }
+    const deleted = await other.request.delete(new URL('/api/tasks/' + task.id, server.url).href, {
+      headers: { 'If-Match': `"${task.version}"` },
+    });
+    expect(deleted.status()).toBe(204);
+    await returnToTab(page);
+    await card.waitFor({ state: 'hidden' });
+    await trigger.waitFor({ state: 'detached' });
+    await day.and(page.locator(':focus')).waitFor();
+  }, 30_000);
+}
+
+for (const pinned of [true, false]) {
+  test(`keeps the moved grid task in the Tab order with a ${pinned ? 'pinned' : 'current'} day`, async () => {
+    const other = await newPage();
+    const page = await newPage();
+    const initialDate = pinned ? '2026-11-20' : today;
+    const title = 'Проверить тираж';
+    const task = await createRemoteCalendarTask(other, title, initialDate);
+    const day = (key: string) => page.locator(`.calendar-day[data-day="${key}"]`);
+    const trigger = (key: string) => page.locator(`.calendar-entry[data-task-day="${key}"]`)
+      .getByText(title, { exact: true });
+    const taskUrl = new URL('/api/tasks/' + task.id, server.url).href;
+    async function moveTask(date: string, version: number) {
+      const changed = await other.request.patch(taskUrl, {
+        headers: { 'If-Match': `"${version}"` }, data: { date },
+      });
+      expect(changed.status()).toBe(200);
+      await returnToTab(page);
+      return (await changed.json()).version as number;
+    }
+    async function checkTabOrder(key: string) {
+      expect(await trigger(key).evaluate(button => button === document.activeElement)).toBe(true);
+      await page.keyboard.press('Shift+Tab');
+      expect(await day(key).evaluate(button => button === document.activeElement)).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await trigger(key).evaluate(button => button === document.activeElement)).toBe(true);
+    }
+
+    await openPlanner(page);
+    if (pinned) await day(initialDate).press('Enter');
+    else await page.getByRole('button', { name: 'Сегодня', exact: true }).press('Tab');
+    await page.keyboard.press('Tab');
+    await trigger(initialDate).and(page.locator(':focus')).waitFor();
+
+    const moved = '2026-11-24';
+    const movedVersion = await moveTask(moved, task.version);
+    await trigger(moved).waitFor();
+    await checkTabOrder(moved);
+    await page.keyboard.press('Enter');
+    const card = page.getByRole('dialog', { name: title, exact: true });
+    await card.waitFor();
+
+    const movedAgain = '2026-11-25';
+    await moveTask(movedAgain, movedVersion);
+    await card.getByText(/25 ноября/).waitFor();
+    await page.keyboard.press('Escape');
+    await trigger(movedAgain).and(page.locator(':focus')).waitFor();
+    await checkTabOrder(movedAgain);
+    expect(await day(initialDate).getAttribute('aria-pressed')).toBe(String(pinned));
+
+    await createRemoteCalendarTask(other, 'Согласовать обложку', movedAgain);
+    await returnToTab(page);
+    const group = page.getByRole('button', { name: /^2 задачи ·/ });
+    await group.waitFor();
+    expect(await day(movedAgain).evaluate(button => button === document.activeElement)).toBe(true);
+    await page.keyboard.press('Tab');
+    expect(await group.evaluate(button => button === document.activeElement)).toBe(true);
+  }, 30_000);
+}
+
+test('keeps calendar group and day focus during refresh without moving focus from the month dialog', async () => {
+  const other = await newPage();
+  const page = await newPage();
+  await createRemoteCalendarTask(other, 'Встреча с редактором', date);
+  await createRemoteCalendarTask(other, 'Сборка выпуска', date);
+  await openPlanner(page);
+  await selectDay(page);
+  const day = page.locator(`.calendar-day[data-day="${date}"]`);
+  const group = page.getByRole('button', { name: /^2 задачи ·/ });
+  await page.keyboard.press('Tab');
+  expect(await group.evaluate(button => button === document.activeElement)).toBe(true);
+
+  await createRemoteCalendarTask(other, 'Проверка анонса', date);
+  await returnToTab(page);
+  const updatedGroup = page.getByRole('button', { name: /^3 задачи ·/ });
+  await updatedGroup.waitFor();
+  expect(await updatedGroup.evaluate(button => button === document.activeElement)).toBe(true);
+  await page.keyboard.press('Enter');
+  expect(await day.evaluate(button => button === document.activeElement)).toBe(true);
+
+  await createRemoteCalendarTask(other, 'Отчёт за субботу', today);
+  await returnToTab(page);
+  await page.locator('.calendar-entry').getByText('Отчёт за субботу', { exact: true }).waitFor();
+  expect(await day.evaluate(button => button === document.activeElement)).toBe(true);
+
+  await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).press('Enter');
+  const month = page.getByRole('combobox', { name: 'Месяц', exact: true });
+  expect(await month.evaluate(select => select === document.activeElement)).toBe(true);
+  await createRemoteCalendarTask(other, 'Сверка сметы', today);
+  await returnToTab(page);
+  await page.locator('.calendar-entry').getByText('2 задачи', { exact: true }).waitFor();
+  expect(await month.evaluate(select => select === document.activeElement)).toBe(true);
+}, 30_000);
+
+test('restoring calendar day focus leaves the unpinned month following today', async () => {
+  const page = await newPage();
+  serverTime = new Date('2026-10-30T12:00:00Z');
+  await openPlanner(page);
+  const todayButton = page.getByRole('button', { name: 'Сегодня', exact: true });
+  const firstDay = page.locator('.calendar-day[data-day="2026-10-30"]');
+  await todayButton.press('Tab');
+  await firstDay.and(page.locator(':focus')).waitFor();
+
+  serverTime = new Date('2026-10-31T12:00:00Z');
+  await returnToTab(page);
+  await page.locator('.calendar-day[data-day="2026-10-31"][aria-current="date"]').waitFor();
+  expect(await firstDay.evaluate(button => button === document.activeElement)).toBe(true);
+  await page.keyboard.press('Shift+Tab');
+  await todayButton.and(page.locator(':focus')).waitFor();
+
+  serverTime = new Date('2026-11-01T12:00:00Z');
+  await returnToTab(page);
+  await page.getByRole('button', { name: 'Ноябрь 2026', exact: true }).waitFor();
+  const currentDay = page.locator('.calendar-day[data-day="2026-11-01"][aria-current="date"]');
+  expect(await currentDay.getAttribute('tabindex')).toBe('0');
+  expect(await todayButton.evaluate(button => button === document.activeElement)).toBe(true);
 }, 30_000);
 
 test('a delayed GET cannot erase a task after its POST is acknowledged', async () => {
@@ -707,6 +950,115 @@ async function seedLinks(projectTitle = 'Рабочий проект', personNam
   } });
   return { plannerId, project, person };
 }
+
+const focusTag = 'полка "А"';
+for (const action of ['person', 'project', 'tag']) {
+  test(`keeps task card ${action} focus during refresh and activates the current action with Enter`, async () => {
+    const other = await newPage();
+    const page = await newPage();
+    const { plannerId, project, person } = await seedLinks();
+    const task = await databaseClient.task.create({ data: {
+      plannerId, title: 'Проверить библиотеку', date: new Date(date),
+      projectId: project.id, ownerId: person.id, tags: [focusTag, 'архив', focusTag],
+    } });
+    await openPlanner(page);
+    await page.locator('.calendar-entry').press('Enter');
+    const card = page.getByRole('dialog', { name: task.title, exact: true });
+    const tagName = 'Отобрать по метке ' + focusTag;
+    const initialName = action === 'person' ? person.name : action === 'project' ? project.title : tagName;
+    const target = card.getByRole('button', { name: initialName, exact: true }).last();
+    const tabs = action === 'person' ? 2 : action === 'project' ? 4 : 7;
+    for (let step = 0; step < tabs; step++) await page.keyboard.press('Tab');
+    expect(await target.evaluate(button => button === document.activeElement)).toBe(true);
+
+    await createRemoteCalendarTask(other, 'Отчёт за субботу', today);
+    await returnToTab(page);
+    await page.locator('.calendar-entry').getByText('Отчёт за субботу', { exact: true }).waitFor();
+    expect(await target.evaluate(button => button === document.activeElement)).toBe(true);
+
+    const updatedName = action === 'person' ? 'Тамара Сергеевна' : action === 'project' ? 'Библиотека' : tagName;
+    const endpoint = action === 'person' ? 'people/' + person.id
+      : action === 'project' ? 'projects/' + project.id : 'tasks/' + task.id;
+    const data = action === 'person' ? { name: updatedName }
+      : action === 'project' ? { title: updatedName }
+        : { tags: ['архив', focusTag, focusTag], description: 'Порядок меток обновился' };
+    const changed = await other.request.patch(new URL('/api/' + endpoint, server.url).href, {
+      headers: { 'If-Match': '"1"' }, data,
+    });
+    expect(changed.status()).toBe(200);
+    await returnToTab(page);
+    if (action === 'tag') await card.getByText('Порядок меток обновился', { exact: true }).waitFor();
+    const updated = card.getByRole('button', { name: updatedName, exact: true }).last();
+    await updated.waitFor();
+    expect(await updated.evaluate(button => button === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
+    await card.waitFor({ state: 'hidden' });
+    if (action === 'tag') await page.getByRole('button', { name: 'Снять отбор по метке ' + focusTag, exact: true }).waitFor();
+    else await page.getByRole('heading', { name: updatedName, exact: true }).waitFor();
+  }, 30_000);
+}
+
+test('moves focus to close when the focused task card action disappears during refresh', async () => {
+  const other = await newPage();
+  const page = await newPage();
+  const { plannerId, person } = await seedLinks();
+  const task = await databaseClient.task.create({ data: {
+    plannerId, title: 'Проверить библиотеку', date: new Date(date), ownerId: person.id,
+  } });
+  await openPlanner(page);
+  const trigger = page.locator('.calendar-entry');
+  await trigger.press('Enter');
+  const card = page.getByRole('dialog', { name: task.title, exact: true });
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  expect(await card.getByRole('button', { name: person.name }).evaluate(button => button === document.activeElement)).toBe(true);
+
+  const deleted = await other.request.delete(new URL('/api/people/' + person.id, server.url).href, {
+    headers: { 'If-Match': `"${person.version}"` },
+  });
+  expect(deleted.status()).toBe(204);
+  await returnToTab(page);
+  await card.getByText('Не назначен', { exact: true }).waitFor();
+  const close = card.getByRole('button', { name: 'Закрыть карточку' });
+  expect(await close.evaluate(button => button === document.activeElement)).toBe(true);
+  await page.keyboard.press('Enter');
+  await trigger.and(page.locator(':focus')).waitFor();
+}, 30_000);
+
+test('keeps the focused tag visible when new text grows the open task card', async () => {
+  const other = await newPage();
+  const page = await newPage(true);
+  const viewport = { width: 320, height: 510 };
+  await page.setViewportSize(viewport);
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const task = await databaseClient.task.create({ data: {
+    plannerId, title: 'Проверить библиотеку', date: new Date(date), tags: ['зал'],
+  } });
+  await openPlanner(page);
+  await page.locator('.calendar-entry').press('Enter');
+  const card = page.getByRole('dialog', { name: task.title, exact: true });
+  const tag = card.getByRole('button', { name: 'Отобрать по метке зал', exact: true });
+  for (let step = 0; step < 3; step++) await page.keyboard.press('Tab');
+  expect(await tag.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await isVisibleInScrollport(tag, '#task-card')).toBe(true);
+
+  const description = 'Проверить книги в дальнем зале. '.repeat(36).trim();
+  const changed = await other.request.patch(new URL('/api/tasks/' + task.id, server.url).href, {
+    headers: { 'If-Match': `"${task.version}"` }, data: { description },
+  });
+  expect(changed.status()).toBe(200);
+  await returnToTab(page);
+  await card.getByText(description, { exact: true }).waitFor();
+  await card.evaluate(async element => {
+    await Promise.allSettled(element.getAnimations().map(animation => animation.finished));
+  });
+  expect(await tag.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  const bounds = (await card.boundingBox())!;
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+  expect(await isVisibleInScrollport(tag, '#task-card')).toBe(true);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Снять отбор по метке зал', exact: true }).waitFor();
+}, 30_000);
 
 async function openDirectoryEditor(page: Page, label: 'Редактировать проект' | 'Редактировать человека') {
   await page.getByRole('button', { name: label, exact: true }).click();

@@ -114,6 +114,7 @@
     let availableTasks = [];
     let month = monthStart(today);
     let cursor = dayKey(today);
+    let tabStop = cursor;
     let grid = null;
     let pinned = '';
     let shown = '';
@@ -130,7 +131,7 @@
       if (!hasDate || followingToday && moved) {
         hasDate = true;
         month = monthStart(today);
-        cursor = dayKey(today);
+        cursor = tabStop = dayKey(today);
       }
     }
 
@@ -141,9 +142,29 @@
       controls.hidden = message.hidden = !visible;
     }
 
+    function calendarFocusReturn(button) {
+      const sourceGrid = grid;
+      const area = grid.contains(button) ? grid : previewAgenda;
+      const { day, task, taskDay } = button.dataset;
+      const previousDay = day ?? taskDay ?? shown;
+      const selector = task ? `[data-task="${CSS.escape(task)}"]`
+        : taskDay ? `[data-task-day="${taskDay}"]:not([data-task])` : `[data-day="${day}"]`;
+      return () => {
+        if (grid !== sourceGrid || area.closest('[hidden], [inert]')) return;
+        const target = [area.querySelector(selector), dayButton(previousDay), dayButton(tabStop)]
+          .find(candidate => candidate && !candidate.disabled);
+        if (!target) return;
+        target.focus({ preventScroll: true });
+        if (document.activeElement !== target) return;
+        if (grid.contains(target)) setTabStop(target.dataset.day ?? target.dataset.taskDay);
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      };
+    }
+
     function refresh() {
       const active = document.activeElement;
-      const focusedDay = grid?.contains(active) ? active.dataset.day : undefined;
+      const restoreFocus = grid && (grid.contains(active) || previewAgenda.contains(active))
+        ? calendarFocusReturn(active) : null;
       const scrollTop = preview.scrollTop;
       refreshTasks();
       updateVisibility();
@@ -151,7 +172,7 @@
       shown = '';
       renderMonth();
       preview.scrollTop = scrollTop;
-      if (focusedDay) dayButton(focusedDay)?.focus({ preventScroll: true });
+      if (restoreFocus && !active.isConnected && document.activeElement === document.body) restoreFocus();
     }
 
     function renderAgenda(list, key, empty) {
@@ -205,7 +226,7 @@
       const button = makeElement('button', 'calendar-day');
       button.type = 'button';
       button.dataset.day = key;
-      button.tabIndex = key === cursor ? 0 : -1;
+      button.tabIndex = key === tabStop ? 0 : -1;
       button.disabled = !selectable(date);
       button.setAttribute('aria-label', headingDate(fullDate, date) +
         (summary ? '. ' + summary : ''));
@@ -250,11 +271,16 @@
       updatePreview();
     }
 
-    function setCursor(key) {
-      if (key === cursor) return;
-      for (const item of dayButton(cursor).parentElement.children) item.tabIndex = -1;
-      cursor = key;
+    function setTabStop(key) {
+      if (key === tabStop) return;
+      for (const item of dayButton(tabStop).parentElement.children) item.tabIndex = -1;
+      tabStop = key;
       for (const item of dayButton(key).parentElement.children) item.tabIndex = 0;
+    }
+
+    function setCursor(key) {
+      cursor = key;
+      setTabStop(key);
     }
 
     function selectDay(key, focus = false) {
@@ -262,7 +288,7 @@
       pinned = key;
       if (nextMonth.getTime() !== month.getTime()) {
         month = nextMonth;
-        cursor = key;
+        cursor = tabStop = key;
         renderMonth();
       } else {
         setCursor(key);
@@ -275,7 +301,7 @@
 
     function startMonth(date) {
       month = monthStart(date);
-      cursor = dayKey(date);
+      cursor = tabStop = dayKey(date);
       pinned = '';
       renderMonth();
     }
@@ -310,14 +336,16 @@
       const button = event.target.closest('[data-task]');
       if (!button || !grid) return;
       const task = taskById(button.dataset.task, availableTasks);
+      if (!task) return;
       if (button.dataset.taskDay) setCursor(button.dataset.taskDay);
       const back = 'К делам ' + dateCaption.format(new Date(task.date));
-      openTask(task, button, back, taskOpeningPoint(event, button));
+      openTask(task, button, back, taskOpeningPoint(event, button), calendarFocusReturn(button));
     }
 
     previewAgenda.addEventListener('click', openDayTask);
 
     function openSectionTask(button, event) {
+      if (grid?.contains(button)) return;
       const task = taskById(button.dataset.task, readEntries().tasks);
       if (task) openTask(task, button, button.dataset.taskBack ?? 'К списку задач', taskOpeningPoint(event, button));
     }
@@ -353,7 +381,7 @@
         const key = dayKey(next);
         if (next.getUTCMonth() !== month.getUTCMonth()) {
           month = monthStart(next);
-          cursor = key;
+          cursor = tabStop = key;
           pinned = '';
           renderMonth();
         } else {

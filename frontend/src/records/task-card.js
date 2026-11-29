@@ -26,6 +26,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'planner-tag';
+      button.dataset.actionId = 'tag:' + tag;
       button.textContent = '#' + tag;
       button.setAttribute('aria-label', 'Отобрать по метке ' + tag);
       button.addEventListener('click', () => onTag(tag));
@@ -45,8 +46,8 @@
     const project = dialog.querySelector('#task-project');
     const description = dialog.querySelector('#task-description');
     const tags = dialog.querySelector('#task-tags');
-    let source;
-    let sourceArea;
+    const sectionTitle = planner.querySelector('#section-title');
+    let returnFocus;
     let openingPoint;
     let activeTask;
     let backdropPressed = false;
@@ -80,9 +81,10 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'records-link';
+      button.dataset.actionId = kind + ':' + id;
       button.textContent = label;
       button.addEventListener('click', () => {
-        source = undefined;
+        returnFocus = undefined;
         dialog.close();
         navigate(kind, { [field]: id });
       });
@@ -104,15 +106,25 @@
       description.textContent = task.description ?? '';
       description.parentElement.hidden = !task.description;
       window.printPlannerTags(tags, task.tags, tag => {
-        source = undefined;
+        returnFocus = undefined;
         dialog.close();
         onTag(tag, task);
       });
     }
 
-    function open(task, trigger, back, point) {
-      source = trigger;
-      sourceArea = trigger.closest('#preview-agenda, #section-body');
+    function open(task, trigger, back, point, restoreCalendarFocus) {
+      const section = trigger.closest('#section-body');
+      returnFocus = () => {
+        const active = document.activeElement;
+        if (active !== document.body && active !== trigger && !dialog.contains(active)) return;
+        if (restoreCalendarFocus) {
+          restoreCalendarFocus();
+          return;
+        }
+        const source = section?.querySelector(`button[data-task="${CSS.escape(task.id)}"]`);
+        const target = source && !source.closest('[hidden], [inert]') ? source : sectionTitle;
+        target.focus({ preventScroll: target !== sectionTitle });
+      };
       openingPoint = point;
       dialog.toggleAttribute('data-near-pointer', Boolean(point));
       closeButton.setAttribute('aria-description', back);
@@ -129,18 +141,27 @@
         dialog.close();
         return;
       }
-      if (source && !source.isConnected) {
-        const buttons = sourceArea?.querySelectorAll('button[data-task]') ?? [];
-        source = [...buttons].find(button => button.dataset.task === task.id);
-      }
+      const active = document.activeElement;
+      const actionId = dialog.contains(active) ? active.dataset.actionId : undefined;
+      const selector = actionId ? `[data-action-id="${CSS.escape(actionId)}"]` : null;
+      const actionIndex = selector ? [...dialog.querySelectorAll(selector)].indexOf(active) : -1;
       showTask(task);
+      position();
+      if (actionIndex < 0 || active.isConnected) return;
+      const focused = document.activeElement;
+      if (focused === document.body || focused === dialog) {
+        const actions = dialog.querySelectorAll(selector);
+        const target = actions[actionIndex] ?? actions[0] ?? closeButton;
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
     }
 
     closeButton.addEventListener('click', () => dialog.close());
     for (const [selector, action] of [['.task-edit', onEdit], ['.task-remove', onRemove]]) {
       dialog.querySelector(selector).addEventListener('click', () => {
         const task = activeTask;
-        source = undefined;
+        returnFocus = undefined;
         dialog.close();
         action(task);
       });
@@ -153,8 +174,9 @@
       backdropPressed = false;
     });
     dialog.addEventListener('close', () => {
-      source?.focus({ preventScroll: true });
-      source = sourceArea = openingPoint = activeTask = undefined;
+      if (dialog.open) return;
+      returnFocus?.();
+      returnFocus = openingPoint = activeTask = undefined;
       backdropPressed = false;
     });
     window.addEventListener('resize', () => {
