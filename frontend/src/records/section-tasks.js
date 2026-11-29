@@ -57,7 +57,7 @@
         <section id="tasks-details" class="records-summary" aria-label="Сведения о задаче">
           <div class="records-core tasks-detail-body" hidden>
             <header class="records-card-heading">
-              <h3 class="records-title tasks-detail-title" aria-live="polite"></h3>
+              <h2 class="records-title tasks-detail-title" aria-live="polite"></h2>
               <div class="planner-card-actions" role="group" aria-label="Действия с задачей">
                 <button class="planner-icon-action records-card-action tasks-edit" type="button" aria-label="Редактировать задачу" aria-haspopup="dialog">
                   <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
@@ -70,7 +70,7 @@
             <div class="records-copy records-scroll">
               <p class="tasks-detail-meta"></p>
               <button class="planner-action planner-action--quiet tasks-calendar-link" type="button">Показать в календаре</button>
-              <div class="task-labels" hidden><h4>Метки</h4><ul class="planner-tags"></ul></div>
+              <div class="task-labels" hidden><h3>Метки</h3><ul class="planner-tags"></ul></div>
               <p class="tasks-detail-description" hidden></p>
             </div>
           </div>
@@ -83,18 +83,18 @@
         </section>
         <aside class="records-related" aria-label="Связи задачи" hidden>
           <section class="records-relation" aria-labelledby="task-related-people">
-            <h4 id="task-related-people"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h4>
+            <h3 id="task-related-people"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h3>
             <p class="records-empty tasks-no-owner">Ответственный не назначен.</p>
             <ul class="records-scroll records-links"><li><button type="button" class="records-link tasks-owner-link"></button></li></ul>
           </section>
           <section class="records-relation" aria-labelledby="task-related-projects">
-            <h4 id="task-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h4>
+            <h3 id="task-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h3>
             <p class="records-empty tasks-no-project">Проект не указан.</p>
             <ul class="records-scroll records-links"><li><button type="button" class="records-link tasks-project-link"></button></li></ul>
           </section>
         </aside>
         <section class="records-editor" aria-labelledby="tasks-entry-title" hidden>
-          <h3 id="tasks-entry-title">Новая задача</h3>
+          <h2 id="tasks-entry-title">Новая задача</h2>
           <div class="records-scroll" id="tasks-entry"></div>
         </section>
       </div>`;

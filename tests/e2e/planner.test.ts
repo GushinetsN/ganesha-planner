@@ -123,6 +123,32 @@ test('initial API error can be retried and the snapshot ignores old browser data
   await page.getByText('В ежедневнике пока нет людей.').waitFor();
 }, 30_000);
 
+test('the current section has one accessible top-level heading', async () => {
+  const page = await newPage();
+  await openPlanner(page);
+  const headings = page.getByRole('heading', { level: 1 });
+  const month = (name: string) => page.getByRole('button', { name, exact: true });
+
+  expect(await headings.count()).toBe(1);
+  expect(await page.getByRole('heading', { level: 1, name: 'Ноябрь 2026', exact: true }).count()).toBe(1);
+  await month('Ноябрь 2026').press('Enter');
+  const jump = page.getByRole('dialog', { name: 'Выбрать месяц и год', exact: true });
+  const monthField = jump.getByRole('combobox', { name: 'Месяц' });
+  expect(await monthField.evaluate(field => field === document.activeElement)).toBe(true);
+  await monthField.selectOption({ label: 'Декабрь' });
+  await jump.getByRole('button', { name: 'Показать' }).press('Enter');
+  expect(await month('Декабрь 2026').evaluate(button => button === document.activeElement)).toBe(true);
+
+  for (const name of ['Задачи', 'Проекты', 'Люди', 'Календарь']) {
+    await section(page, name);
+    const heading = page.getByRole('heading', {
+      level: 1, name: name === 'Календарь' ? 'Декабрь 2026' : name, exact: true,
+    });
+    expect(await headings.count()).toBe(1);
+    expect(await heading.evaluate(element => element === document.activeElement)).toBe(true);
+  }
+}, 30_000);
+
 test('the Today button loads a different ornament on hover and keyboard focus', async () => {
   const page = await newPage();
   await openPlanner(page);

@@ -115,7 +115,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #8a602b; out
   scrollbar-color: #737e60 transparent;
   padding: 10px 5px 12px;
 }
-:is(h2, h3, h4) {
+:is(h1, h2, h3) {
   margin: 0;
   color: var(--ink);
   font: 700 var(--heading-card-size)/1.16 var(--serif);
@@ -124,7 +124,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #8a602b; out
   text-wrap: balance;
 }
 
-h4, .calendar-note-heading h2 { font-size: var(--heading-group-size); }
+.records-relation h3, .calendar-note-heading h2 { font-size: var(--heading-group-size); }
 .agenda { margin: 0; padding: 0; list-style: none; }
 .calendar-note {
   --paper-inset: max(0px, (100% - var(--calendar-width)) / 2);
@@ -710,7 +710,7 @@ dialog.entry-card::backdrop { background: #51482b28; }
   anchor-name: --calendar-sheet;
   padding: clamp(11px, 2.1vw, 26px);
 }
-.sheet > .sheet-heading > h2 {
+.sheet > .sheet-heading > h1 {
   position: relative;
   font-size: var(--heading-section-size);
 }

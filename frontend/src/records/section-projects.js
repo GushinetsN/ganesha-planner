@@ -81,7 +81,7 @@
         <section id="projects-details" class="records-summary" aria-label="Сведения о проекте">
             <div class="records-core projects-detail-body" hidden>
               <header class="records-card-heading">
-                <h3 class="records-title" id="projects-details-title" aria-live="polite"></h3>
+                <h2 class="records-title" id="projects-details-title" aria-live="polite"></h2>
                 <div class="planner-card-actions" role="group" aria-label="Действия с записью">
                   <button class="planner-icon-action records-card-action projects-edit" type="button" aria-label="Редактировать проект" aria-haspopup="dialog">
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
@@ -105,7 +105,7 @@
         <aside class="records-related" aria-label="Связи проекта" hidden>
               <section class="records-relation" aria-labelledby="projects-team-title">
                 <header class="projects-subheading">
-                  <h4 id="projects-team-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h4>
+                  <h3 id="projects-team-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h3>
                   <button class="planner-icon-action projects-team-link" type="button" aria-label="Открыть команду проекта">
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"/></svg>
                   </button>
@@ -115,7 +115,7 @@
               </section>
               <section class="records-relation" aria-labelledby="projects-agenda-title">
                 <header class="projects-subheading">
-                  <h4 id="projects-agenda-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h4>
+                  <h3 id="projects-agenda-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h3>
                   <button class="planner-icon-action projects-all" type="button" aria-label="Все задачи проекта">
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"></use></svg>
                   </button>
@@ -125,7 +125,7 @@
               </section>
         </aside>
         <section class="records-editor" aria-labelledby="projects-entry-title" hidden>
-          <h3 id="projects-entry-title">Новый проект</h3>
+          <h2 id="projects-entry-title">Новый проект</h2>
           <div class="records-scroll" id="projects-entry"></div>
         </section>
       </div>`;

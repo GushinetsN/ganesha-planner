@@ -203,8 +203,8 @@ body:has(.planner-records) { overflow: clip; }
 }
 .records-relation:first-child { max-height: min(46%, 200px); }
 .records-relation + .records-relation { flex: 1; }
-.records-relation > :is(h4, header, p) { flex: none; }
-.records-relation > :is(h4, .projects-subheading) {
+.records-relation > :is(h3, header, p) { flex: none; }
+.records-relation > :is(h3, .projects-subheading) {
   margin: 0 0 5px;
   padding: 5px 8px;
   border: 1px solid #a2a98b;
@@ -250,7 +250,7 @@ body:has(.planner-records) { overflow: clip; }
 }
 .task-active-filters { flex-basis: 100%; overflow-wrap: anywhere; }
 .records-core .task-labels { margin-top: 9px; }
-.records-core .task-labels h4 { margin: 0 0 4px; color: var(--muted); font-size: .84rem; }
+.records-core .task-labels h3 { margin: 0 0 4px; color: var(--muted); font-size: .84rem; }
 
 .planner-tasks .tasks-list { margin: 0; padding: 0; list-style: none; }
 .planner-tasks .tasks-list li { border-top: 1px solid var(--hairline); }
@@ -332,5 +332,5 @@ body:has(.planner-records) { overflow: clip; }
     gap: 10px;
   }
   .records-relation:first-child { max-height: none; }
-  .records-relation > :is(h4, .projects-subheading) { margin-bottom: 3px; padding: 3px 5px; }
+  .records-relation > :is(h3, .projects-subheading) { margin-bottom: 3px; padding: 3px 5px; }
 }

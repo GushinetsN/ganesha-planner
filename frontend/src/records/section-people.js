@@ -67,7 +67,7 @@
           <div class="records-core people-profile" hidden>
             <div class="people-portrait" aria-hidden="true" hidden><img alt=""></div>
             <header class="records-card-heading">
-              <h3 class="records-title people-name" aria-live="polite"></h3>
+              <h2 class="records-title people-name" aria-live="polite"></h2>
               <div class="planner-card-actions" role="group" aria-label="Действия с записью">
                 <button class="planner-icon-action records-card-action people-edit" type="button" aria-label="Редактировать человека" aria-haspopup="dialog">
                   <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
@@ -91,18 +91,18 @@
         </section>
         <aside class="records-related" aria-label="Связи человека" hidden>
           <section class="records-relation" aria-labelledby="people-related-projects">
-            <h4 id="people-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h4>
+            <h3 id="people-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h3>
             <p class="records-empty people-no-projects">Пока нет проектов.</p>
             <ul class="records-scroll records-links people-projects"></ul>
           </section>
           <section class="records-relation" aria-labelledby="people-related-tasks">
-            <h4 id="people-related-tasks"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h4>
+            <h3 id="people-related-tasks"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h3>
             <p class="records-empty people-no-tasks">Пока нет задач.</p>
             <ul class="tasks-list records-scroll people-related-tasks"></ul>
           </section>
         </aside>
         <section class="records-editor" aria-labelledby="people-entry-title" hidden>
-          <h3 id="people-entry-title">Новый человек</h3>
+          <h2 id="people-entry-title">Новый человек</h2>
           <div class="records-scroll" id="people-entry"></div>
         </section>
       </div>`;
