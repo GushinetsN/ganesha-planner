@@ -68,7 +68,7 @@
                 </button>
               </div>
             </header>
-            <div class="records-copy records-scroll">
+            <div class="records-copy records-scroll" data-refresh-focus="data-date">
               <p class="tasks-detail-meta"></p>
               <button class="planner-action planner-action--quiet tasks-calendar-link" type="button">Показать в календаре</button>
               <div class="task-labels" hidden><h3>Метки</h3><ul class="planner-tags" data-refresh-focus="data-action-id"></ul></div>
@@ -86,12 +86,12 @@
           <section class="records-relation" aria-labelledby="task-related-people">
             <h3 id="task-related-people"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h3>
             <p class="records-empty tasks-no-owner">Ответственный не назначен.</p>
-            <ul class="records-scroll records-links"><li><button type="button" class="records-link tasks-owner-link"></button></li></ul>
+            <ul class="records-scroll records-links" data-refresh-focus="data-record-id"><li><button type="button" class="records-link tasks-owner-link"></button></li></ul>
           </section>
           <section class="records-relation" aria-labelledby="task-related-projects">
             <h3 id="task-related-projects"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#pavilion"/></svg>Проекты</h3>
             <p class="records-empty tasks-no-project">Проект не указан.</p>
-            <ul class="records-scroll records-links"><li><button type="button" class="records-link tasks-project-link"></button></li></ul>
+            <ul class="records-scroll records-links" data-refresh-focus="data-record-id"><li><button type="button" class="records-link tasks-project-link"></button></li></ul>
           </section>
         </aside>
         <section class="records-editor" aria-labelledby="tasks-entry-title" hidden>
@@ -177,6 +177,7 @@
       if (details.hidden) return;
       detailTitle.textContent = selectedTask.title;
       calendarLink.hidden = !selectedTask.date;
+      calendarLink.dataset.date = selectedTask.date ?? '';
       detailMeta.textContent = [dateLabel(selectedTask), selectedTask.time].filter(Boolean).join(', ') || 'Без срока';
       detailDescription.hidden = !selectedTask.description;
       detailDescription.textContent = selectedTask.description ?? '';
@@ -185,12 +186,13 @@
         render();
         clearTag.focus({ preventScroll: true });
       });
-      showLink(ownerLink, noOwner, selectedTask.owner);
-      showLink(projectLink, noProject, selectedTask.project);
+      showLink(ownerLink, noOwner, selectedTask.owner, selectedTask.ownerId);
+      showLink(projectLink, noProject, selectedTask.project, selectedTask.projectId);
       detailCopy.scrollTop = 0;
     }
 
-    function showLink(link, empty, value) {
+    function showLink(link, empty, value, id) {
+      link.dataset.recordId = id ?? '';
       link.closest('ul').hidden = !value;
       empty.hidden = Boolean(value);
       if (value) link.replaceChildren(value, direction.cloneNode(true));

@@ -304,7 +304,8 @@
     if (!key) return;
 
     // Scrolling can move a keyboard-focused control out of view without changing :focus-visible.
-    const revealFocus = active.matches(':focus-visible') && isSectionControlVisible(active);
+    const keyboardFocus = active.matches(':focus-visible');
+    const wasVisible = keyboardFocus && isSectionControlVisible(active);
     const panel = list.closest('.planner-records');
     const indexPanel = panel.querySelector('.records-index');
     const isMainList = indexPanel.contains(list);
@@ -317,10 +318,11 @@
       const focused = document.activeElement;
       if (focused !== document.body && focused !== active) return;
       const sameContext = isMainList || panel.dataset.selectedRecord === record;
-      if (sameContext && focused === active && active.isConnected && !active.closest('[hidden], [inert]')) return;
-
       const matches = sameContext ? list.querySelectorAll(matchSelector) : [];
       let target = matches[occurrence] ?? matches[0];
+      if (target?.closest('[hidden], [inert]')) target = undefined;
+      if (target === focused) return;
+      const revealFocus = wasVisible || (keyboardFocus && !target);
       if (!target && isMainList) {
         const rows = list.querySelectorAll(buttonSelector);
         target = rows[Math.min(position, rows.length - 1)];

@@ -1877,6 +1877,160 @@ test('keeps a task section tag focused across refresh and returns to the task wh
   expect(await selected.evaluate(button => button.matches(':focus-visible'))).toBe(true);
 }, 30_000);
 
+async function openTaskLinkProfiles(selector: string) {
+  const { plannerId, project, person } = await seedLinks();
+  const next = await seedLinks('Абонемент', 'Анна');
+  const task = await databaseClient.task.create({ data: {
+    plannerId, title: 'Книга для читателя', projectId: project.id, ownerId: person.id, date: new Date(date),
+  } });
+  const neighbor = await databaseClient.task.create({ data: {
+    plannerId, title: 'Книга для архива', projectId: next.project.id, ownerId: next.person.id, date: new Date(today),
+  } });
+  const pages = await Promise.all([newPage(), newPage()]);
+  await Promise.all(pages.map(async page => {
+    await openPlanner(page);
+    await section(page, 'Задачи');
+    await page.locator(`[data-task-id="${task.id}"]`).press('Enter');
+  }));
+  const [page, other] = pages;
+  const link = page.locator(selector);
+  await link.focus();
+  expect(await link.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  const list = page.getByRole('region', { name: 'Список задач' });
+  return { page, other, list, link, task, neighbor, project, person, next };
+}
+
+for (const { field, selector } of [
+  { field: 'projectId', selector: '.tasks-project-link' },
+  { field: 'ownerId', selector: '.tasks-owner-link' },
+  { field: 'date', selector: '.tasks-calendar-link' },
+] as const) {
+  test.each(['neighbor', 'empty filtered list'])(`task section ${field} link gives focus to the %s after deletion`, async destination => {
+    const { page, other, list, link, task, neighbor } = await openTaskLinkProfiles(selector);
+    const empty = destination === 'empty filtered list';
+    if (empty) {
+      await page.getByRole('searchbox').fill(task.title);
+      await link.focus();
+    }
+    await removeFromSection(other, 'Удалить задачу');
+    await returnToTab(page);
+    await list.locator(`[data-task-id="${task.id}"]`).waitFor({ state: 'detached' });
+    const target = empty ? list : list.locator(`[data-task-id="${neighbor.id}"][aria-pressed="true"]`);
+    expect(await target.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+    expect(await isVisibleInScrollport(target, '.tasks-scroll')).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await list.isVisible()).toBe(true);
+    expect(await list.getByRole('button').count()).toBe(empty ? 0 : 1);
+  }, 30_000);
+
+  test.each(['removed', 'reassigned', 'removed under filter'])(`task section ${field} link gives up focus when %s`, async change => {
+    const { page, other, list, link, task, next } = await openTaskLinkProfiles(selector);
+    const filtered = change === 'removed under filter';
+    if (filtered) {
+      await page.getByRole('searchbox').fill(task.title);
+      await link.focus();
+    }
+    const replacement = { projectId: next.project.id, ownerId: next.person.id, date: today };
+    const title = 'Обновлённая запись';
+    const response = await other.request.patch(new URL('/api/tasks/' + task.id, server.url).href, {
+      headers: { 'If-Match': '"1"' }, data: { title, [field]: change === 'reassigned' ? replacement[field] : null },
+    });
+    expect(response.status()).toBe(200);
+    await returnToTab(page);
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    const target = filtered ? list : list.locator(`[data-task-id="${task.id}"][aria-pressed="true"]`);
+    expect(await target.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+    expect(await isVisibleInScrollport(target, '.tasks-scroll')).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await list.isVisible()).toBe(true);
+    expect(await link.isVisible()).toBe(change === 'reassigned');
+  }, 30_000);
+
+  test(`task section ${field} link keeps focus and opens its destination when the task is renamed`, async () => {
+    const { page, other, link, task, project, person } = await openTaskLinkProfiles(selector);
+    const title = 'Обновлённая книга';
+    const response = await other.request.patch(new URL('/api/tasks/' + task.id, server.url).href, {
+      headers: { 'If-Match': '"1"' }, data: { title },
+    });
+    expect(response.status()).toBe(200);
+    await returnToTab(page);
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    expect(await link.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+    await page.keyboard.press('Enter');
+    if (field === 'date') {
+      await page.locator(`.calendar-day[data-day="${date}"][aria-pressed="true"]`).waitFor();
+      await page.locator('#preview-agenda').getByText(title, { exact: true }).waitFor();
+    } else {
+      await page.getByRole('heading', { name: field === 'projectId' ? project.title : person.name, exact: true }).waitFor();
+      await page.locator('.records-related').getByText(title, { exact: true }).waitFor();
+    }
+  }, 30_000);
+}
+
+test('task section link refresh respects focus moved to search while the snapshot is pending', async () => {
+  const { page, other, task, link } = await openTaskLinkProfiles('.tasks-project-link');
+  const changed = await other.request.patch(new URL('/api/tasks/' + task.id, server.url).href, {
+    headers: { 'If-Match': '"1"' }, data: { projectId: null },
+  });
+  expect(changed.status()).toBe(200);
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/planner', async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  const search = page.getByRole('searchbox');
+  try {
+    await Promise.all([page.waitForRequest('**/api/planner'), returnToTab(page)]);
+    await search.click();
+  } finally {
+    release.resolve();
+  }
+  await link.waitFor({ state: 'hidden' });
+  expect(await search.evaluate(input => input === document.activeElement)).toBe(true);
+}, 30_000);
+
+test.each(['desktop', 'mobile'])('reveals the selected task on %s when its scrolled-away calendar link disappears', async viewport => {
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const task = await databaseClient.task.create({ data: {
+    plannerId, title: 'Дело 26', description: 'Сверить запись с описью.\n'.repeat(45).trim(), date: new Date(date),
+  } });
+  await databaseClient.task.createMany({ data: Array.from({ length: 31 }, (_, index) => ({
+    plannerId, title: 'Дело ' + String(index).padStart(2, '0') + ' из описи', date: new Date(date),
+  })) });
+  const page = await newPage(viewport === 'mobile');
+  if (viewport === 'desktop') await page.setViewportSize({ width: 900, height: 670 });
+  const other = await newPage();
+  await Promise.all([openPlanner(page), openPlanner(other)]);
+  await section(page, 'Задачи');
+  const list = page.getByRole('region', { name: 'Список задач' });
+  const row = list.locator(`[data-task-id="${task.id}"]`);
+  await row.press('Enter');
+  const link = page.getByRole('button', { name: 'Показать в календаре' });
+  await link.focus();
+  await list.evaluate(element => { element.scrollTop = 0; });
+  const copy = page.locator('.tasks-detail-body .records-copy');
+  await copy.hover();
+  await page.mouse.wheel(0, 220);
+  await page.waitForFunction(element => element.scrollTop >= 200, await copy.elementHandle());
+  const offset = await copy.evaluate(element => element.scrollTop);
+  expect(await link.evaluate(button => button.matches(':focus-visible') &&
+    button.getBoundingClientRect().bottom <= button.closest('.records-copy')!.getBoundingClientRect().top)).toBe(true);
+
+  const url = new URL('/api/tasks/' + task.id, server.url).href;
+  const title = 'Дело 26 обновлено';
+  expect((await other.request.patch(url, { headers: { 'If-Match': '"1"' }, data: { title } })).status()).toBe(200);
+  await returnToTab(page);
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  expect(await link.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  expect(await copy.evaluate(element => element.scrollTop)).toBe(offset);
+
+  expect((await other.request.patch(url, { headers: { 'If-Match': '"2"' }, data: { date: null } })).status()).toBe(200);
+  await returnToTab(page);
+  await link.waitFor({ state: 'hidden' });
+  expect(await row.evaluate(button => button.matches('[aria-pressed="true"]:focus-visible'))).toBe(true);
+  expect(await isVisibleInScrollport(row, '.tasks-scroll')).toBe(true);
+}, 30_000);
+
 const primaryLists = [
   { sectionName: 'Задачи', collection: 'tasks', regionName: 'Список задач', field: 'title', recordLabel: 'задачу' },
   { sectionName: 'Проекты', collection: 'projects', regionName: 'Список проектов', field: 'title', recordLabel: 'проект' },
