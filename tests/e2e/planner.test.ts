@@ -1765,6 +1765,81 @@ test('task search and filters persist by ID and a taskless project shows zero re
   expect(await page.locator('.records-filters select[name="project"]').inputValue()).toBe(empty.id);
 }, 30_000);
 
+test('an empty project search stays empty on refresh until a matching project arrives', async () => {
+  await seedPrimaryList('projects', ['Альфа', 'Бета']);
+  const page = await newPage();
+  const other = await newPage();
+  await Promise.all([openPlanner(page), openPlanner(other)]);
+  await section(page, 'Проекты');
+  const list = page.getByRole('region', { name: 'Список проектов' });
+  const search = page.getByRole('searchbox', { name: 'Название проекта' });
+  const edit = page.getByRole('button', { name: 'Редактировать проект' });
+  const remove = page.getByRole('button', { name: 'Удалить проект' });
+  const beta = page.getByRole('heading', { name: 'Бета', exact: true });
+  await list.getByRole('button', { name: 'Бета' }).click();
+  await beta.waitFor();
+  await search.fill('Архив');
+  await list.getByText('По этому запросу проектов нет.').waitFor();
+  expect(await beta.isVisible()).toBe(false);
+
+  await createDirectoryEntry(other, 'person', 'Анна');
+  await returnToTab(page);
+  await page.waitForFunction('window.plannerData.entries().people.some(person => person.name === "Анна")');
+  expect(await list.getByRole('button').count()).toBe(0);
+  expect(await beta.isVisible()).toBe(false);
+  expect(await edit.isVisible()).toBe(false);
+  expect(await remove.isVisible()).toBe(false);
+  expect(await page.getByRole('combobox', { name: 'Дата задач проекта' }).isDisabled()).toBe(true);
+
+  await createDirectoryEntry(other, 'project', 'Архив');
+  await returnToTab(page);
+  await list.getByRole('button', { name: 'Архив', pressed: true }).waitFor();
+  await page.getByRole('heading', { name: 'Архив', exact: true }).waitFor();
+  await createDirectoryEntry(other, 'project', 'Архив за лето');
+  await returnToTab(page);
+  await list.getByRole('button', { name: 'Архив за лето', pressed: false }).waitFor();
+  expect(await search.inputValue()).toBe('Архив');
+  await search.fill('');
+  expect(await list.getByRole('button', { name: 'Бета', pressed: true }).count()).toBe(1);
+  expect(await beta.isVisible()).toBe(true);
+}, 30_000);
+
+test('project search keeps the automatic selection after a rename changes its order', async () => {
+  const [alpha] = await seedPrimaryList('projects', ['Alpha', 'Beta']);
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Проекты');
+  await page.getByRole('heading', { name: 'Alpha', exact: true }).waitFor();
+  await databaseClient.project.update({ where: { id: alpha.id }, data: { title: 'Zebra', version: 2 } });
+  await returnToTab(page);
+  const zebra = page.getByRole('heading', { name: 'Zebra', exact: true });
+  await zebra.waitFor();
+
+  await page.getByRole('searchbox', { name: 'Название проекта' }).fill('a');
+  const list = page.getByRole('region', { name: 'Список проектов' });
+  expect(await list.getByRole('button').allTextContents()).toEqual(['Beta', 'Zebra']);
+  expect(await list.getByRole('button', { name: 'Zebra', pressed: true }).count()).toBe(1);
+  expect(await zebra.isVisible()).toBe(true);
+}, 30_000);
+
+test('refresh keeps an open project when its renamed title leaves the search results', async () => {
+  const [, beta] = await seedPrimaryList('projects', ['Альфа', 'Бета']);
+  const page = await newPage();
+  await openPlanner(page);
+  await section(page, 'Проекты');
+  const search = page.getByRole('searchbox', { name: 'Название проекта' });
+  await search.fill('Бета');
+  await page.getByRole('button', { name: 'Бета', exact: true }).click();
+  await databaseClient.project.update({ where: { id: beta.id }, data: { title: 'Гамма', version: 2 } });
+  await returnToTab(page);
+  await page.getByRole('heading', { name: 'Гамма', exact: true }).waitFor();
+  await page.getByText('По этому запросу проектов нет.').waitFor();
+  expect(await search.inputValue()).toBe('Бета');
+  expect(await page.getByRole('button', { name: 'Редактировать проект' }).isVisible()).toBe(true);
+  await search.fill('');
+  expect(await page.getByRole('button', { name: 'Гамма', pressed: true }).count()).toBe(1);
+}, 30_000);
+
 test('keeps a task section tag focused across refresh and returns to the task when it disappears', async () => {
   const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
   const label = 'полка "А"';

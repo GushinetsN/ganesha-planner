@@ -162,6 +162,7 @@
     root.querySelector('.projects-delete').addEventListener('click', event =>
       removeEntry('projects', directory.get(activeProject), event.currentTarget));
     let preferred = selection.project;
+    let selectionBeforeRefresh;
     let activeProject;
 
     function renderAgenda() {
@@ -218,9 +219,11 @@
     function renderProjects({ keepSelection = false } = {}) {
       const search = normalize(query.value);
       const matches = [...directory.values()].filter(project => normalize(project.name).includes(search));
-      const selected = keepSelection
-        ? (directory.get(preferred) ?? selectionAfterRemoval(list, matches))?.id
-        : matches.find(project => project.id === preferred)?.id ?? matches[0]?.id;
+      const selected = keepSelection && activeProject
+        ? (directory.get(activeProject) ?? selectionAfterRemoval(list, matches))?.id
+        : (matches.find(project => project.id === preferred)
+          ?? matches.find(project => project.id === selectionBeforeRefresh)
+          ?? matches[0])?.id;
       list.replaceChildren(...matches.map(({ id, name }) => {
         const choice = button('projects-choice', name);
         const indicator = icon('direction');
@@ -235,6 +238,7 @@
           if (!currentChoice) return;
           currentChoice.focus({ preventScroll: true });
           preferred = id;
+          selectionBeforeRefresh = undefined;
           if (id === activeProject) return;
           list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
           currentChoice.setAttribute('aria-pressed', 'true');
@@ -259,7 +263,7 @@
       byProject = new Map(entries.projects.map(project => [project.id, []]));
       for (const task of entries.tasks) byProject.get(task.projectId)?.push(task);
       query.hidden = period.hidden = !directory.size;
-      preferred = previousProject ?? preferred;
+      selectionBeforeRefresh = previousProject ?? selectionBeforeRefresh;
       renderProjects({ keepSelection: true });
       taskList.scrollTop = taskTop;
       if (activeProject === previousProject) people.scrollTop = peopleTop;
