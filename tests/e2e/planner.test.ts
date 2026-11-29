@@ -1060,6 +1060,65 @@ test('keeps the focused tag visible when new text grows the open task card', asy
   await page.getByRole('button', { name: 'Снять отбор по метке зал', exact: true }).waitFor();
 }, 30_000);
 
+for (const { name, list, linkField } of [
+  { name: 'Проекты', list: '.projects-task-list', linkField: 'projectId' },
+  { name: 'Люди', list: '.people-related-tasks', linkField: 'ownerId' },
+]) {
+  test(`returns to the visible rescheduled task after Escape in ${name}`, async () => {
+    const other = await newPage();
+    const page = await newPage();
+    const { plannerId, project, person } = await seedLinks();
+    const fields = { plannerId, projectId: project.id, ownerId: person.id, date: new Date(date) };
+    const title = 'Заказать бумагу';
+    const task = await databaseClient.task.create({ data: {
+      ...fields, title, time: new Date('1970-01-01T07:00:00Z'),
+    } });
+    await databaseClient.task.createMany({ data: Array.from({ length: 14 }, (_, index) => ({
+      ...fields, title: `Поручение ${index + 1}`, time: new Date(Date.UTC(1970, 0, 1, index + 8)),
+    })) });
+    const taskUrl = new URL('/api/tasks/' + task.id, server.url).href;
+    let version = task.version;
+    async function updateTask(data: Record<string, string | null>) {
+      const changed = await other.request.patch(taskUrl, { headers: { 'If-Match': `"${version}"` }, data });
+      expect(changed.status()).toBe(200);
+      version = (await changed.json()).version;
+      await returnToTab(page);
+    }
+
+    await openPlanner(page);
+    await section(page, name);
+    const taskList = page.locator(list);
+    const trigger = taskList.getByRole('button', { name: new RegExp(title) });
+    const focusedTrigger = trigger.and(page.locator(':focus-visible'));
+    const card = page.getByRole('dialog', { name: title, exact: true });
+    const scrollTop = () => taskList.evaluate(element => element.scrollTop);
+    await trigger.press('Enter');
+    await card.waitFor();
+    const before = await scrollTop();
+    await updateTask({ description: 'Согласовать тираж' });
+    await card.getByText('Согласовать тираж', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await focusedTrigger.waitFor();
+    expect(await isVisibleInScrollport(trigger, list)).toBe(true);
+    expect(await scrollTop()).toBe(before);
+
+    await page.keyboard.press('Enter');
+    await updateTask({ time: '23:00' });
+    await card.getByText(/23:00/).waitFor();
+    expect(await scrollTop()).toBe(before);
+    await page.keyboard.press('Escape');
+    await focusedTrigger.waitFor();
+    expect(await isVisibleInScrollport(trigger, list)).toBe(true);
+
+    await page.keyboard.press('Enter');
+    await card.getByText(/23:00/).waitFor();
+    await updateTask({ [linkField]: null, description: 'Связь удалена' });
+    await card.getByText('Связь удалена', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('heading', { name, level: 1, exact: true }).and(page.locator(':focus')).waitFor();
+  }, 30_000);
+}
+
 async function openDirectoryEditor(page: Page, label: 'Редактировать проект' | 'Редактировать человека') {
   await page.getByRole('button', { name: label, exact: true }).click();
   return page.getByRole('dialog', { name: label, exact: true });

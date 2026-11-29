@@ -122,8 +122,12 @@
           return;
         }
         const source = section?.querySelector(`button[data-task="${CSS.escape(task.id)}"]`);
-        const target = source && !source.closest('[hidden], [inert]') ? source : sectionTitle;
-        target.focus({ preventScroll: target !== sectionTitle });
+        if (!source || source.closest('[hidden], [inert]')) {
+          sectionTitle.focus();
+          return;
+        }
+        source.focus({ preventScroll: true });
+        if (document.activeElement === source) source.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       };
       openingPoint = point;
       dialog.toggleAttribute('data-near-pointer', Boolean(point));
