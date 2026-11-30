@@ -27,12 +27,14 @@ bun run dev
 
 Trivy проверяет pull request в `main`, каждый push в `main` и раз в сутки сверяет текущий код с обновлённой базой уязвимостей. Он читает корневой `bun.lock` со всеми workspace и dev-зависимостями, ищет секреты и ошибки в поддерживаемых инфраструктурных файлах. В журнале видны находки всех уровней. При HIGH или CRITICAL проверка завершается ошибкой.
 
-Ту же проверку для HIGH и CRITICAL можно запустить из корня проекта.
+До выхода стабильного релиза с исправлением Bun-парсера CI использует официальную сборку Trivy из `main`, закреплённую по digest. Эту же сборку можно запустить из корня проекта через Docker. [Исправление парсера](https://github.com/aquasecurity/trivy/pull/11071) · [Сборка Trivy](https://github.com/aquasecurity/trivy/actions/runs/45805456946)
 
 ```sh
-trivy fs --scanners vuln,secret,misconfig --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 .
+image=ghcr.io/aquasecurity/trivy@sha256:67fe6ce6e2fa1961f22c79703575d97837f7084db61c08fc9912e6237b458eba
+docker run --rm --mount "type=bind,source=$PWD,target=/repo,readonly" --workdir /repo "$image" \
+  fs --scanners vuln,secret,misconfig --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 .
 ```
 
-Для автоматических PR с исправлениями GitHub Actions администратору нужно включить **Dependency graph**, **Dependabot alerts** и **Dependabot security updates** в настройках репозитория. Лимит обычных version PR установлен в ноль. Dependabot отслеживает `setup-trivy` по тегу неизменяемого релиза SemVer. Исходники workflow получает через Git по SHA коммита события из публичного репозитория. [Как GitHub отслеживает Actions](https://docs.github.com/en/actions/reference/security/secure-use#monitoring-the-actions-in-your-workflows)
+Для автоматических PR с исправлениями GitHub Actions администратору нужно включить **Dependency graph**, **Dependabot alerts** и **Dependabot security updates** в настройках репозитория. Лимит обычных version PR установлен в ноль. Dependabot отслеживает Actions по ссылкам с тегами SemVer. Сейчас workflow получает исходники через Git по SHA коммита события и загружает образ Trivy по digest. Образ обновляем вручную. [Как GitHub отслеживает Actions](https://docs.github.com/en/actions/reference/security/secure-use#monitoring-the-actions-in-your-workflows)
 
 Для Bun GitHub поддерживает только version updates, поэтому находки в `bun.lock` исправляем через Bun и проверяем повторным запуском Trivy. [Матрица поддержки Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)

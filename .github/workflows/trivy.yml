@@ -24,17 +24,27 @@ jobs:
           git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
 
-      - uses: aquasecurity/setup-trivy@v0.3.1 # Неизменяемый релиз, доступный для Dependabot alerts.
-        with:
-          version: v0.76.2
+      - name: Установить Trivy
+        env:
+          # Сборка f94c2ef содержит aquasecurity/trivy#11071. Перейти на стабильный релиз с исправлением.
+          TRIVY_IMAGE: ghcr.io/aquasecurity/trivy@sha256:67fe6ce6e2fa1961f22c79703575d97837f7084db61c08fc9912e6237b458eba
+        run: |
+          container=$(docker create "$TRIVY_IMAGE")
+          trap 'docker rm "$container" > /dev/null' EXIT
+          mkdir -p "$RUNNER_TEMP/trivy"
+          docker cp "$container:/usr/local/bin/trivy" "$RUNNER_TEMP/trivy/trivy"
+          echo "$RUNNER_TEMP/trivy" >> "$GITHUB_PATH"
 
       - name: Проверить зависимости, секреты и конфигурацию
         run: |
           report="$RUNNER_TEMP/trivy.json"
           trivy fs --scanners vuln,secret,misconfig --include-dev-deps --list-all-pkgs \
             --format json --output "$report" .
-          jq -e 'any(.Results[]?; .Target == "bun.lock" and .Type == "bun" and (.Packages | length > 0))' \
-            "$report" > /dev/null || { echo "::error::Trivy не прочитал пакеты из bun.lock"; exit 1; }
+          if ! jq -e 'any(.Results[]?; .Target == "bun.lock" and .Type == "bun" and
+            (.Packages | length > 0 and all(.[]; .Name | test("^(?:@[^/@]+/)?[^/@]+$"))))' "$report" > /dev/null; then
+            echo "::error::Trivy не прочитал пакеты из bun.lock или вернул пути установки вместо имён пакетов"
+            exit 1
+          fi
 
           # В публичном логе показываем идентификаторы находок и версии, без содержимого секретов.
           jq -r '.Results[] | .Target as $file |
