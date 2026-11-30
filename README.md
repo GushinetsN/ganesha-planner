@@ -33,4 +33,6 @@ Trivy проверяет pull request в `main`, каждый push в `main` и 
 trivy fs --scanners vuln,secret,misconfig --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 .
 ```
 
-Для автоматических PR с исправлениями GitHub Actions администратору нужно включить **Dependency graph**, **Dependabot alerts** и **Dependabot security updates** в настройках репозитория. Лимит обычных version PR установлен в ноль. Для Bun GitHub поддерживает только version updates, поэтому находки в `bun.lock` исправляем через Bun и проверяем повторным запуском Trivy. [Матрица поддержки Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)
+Для автоматических PR с исправлениями GitHub Actions администратору нужно включить **Dependency graph**, **Dependabot alerts** и **Dependabot security updates** в настройках репозитория. Лимит обычных version PR установлен в ноль. Dependabot отслеживает `setup-trivy` по тегу неизменяемого релиза SemVer. Исходники workflow получает через Git по SHA коммита события из публичного репозитория. [Как GitHub отслеживает Actions](https://docs.github.com/en/actions/reference/security/secure-use#monitoring-the-actions-in-your-workflows)
+
+Для Bun GitHub поддерживает только version updates, поэтому находки в `bun.lock` исправляем через Bun и проверяем повторным запуском Trivy. [Матрица поддержки Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)
