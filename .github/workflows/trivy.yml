@@ -1,0 +1,44 @@
+name: Trivy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Проверка безопасности
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.76.2
+
+      - name: Проверить зависимости, секреты и конфигурацию
+        run: |
+          report="$RUNNER_TEMP/trivy.json"
+          trivy fs --scanners vuln,secret,misconfig --include-dev-deps --list-all-pkgs \
+            --format json --output "$report" .
+          jq -e 'any(.Results[]?; .Target == "bun.lock" and .Type == "bun" and (.Packages | length > 0))' \
+            "$report" > /dev/null || { echo "::error::Trivy не прочитал пакеты из bun.lock"; exit 1; }
+
+          # В публичном логе показываем идентификаторы находок и версии, без содержимого секретов.
+          jq -r '.Results[] | .Target as $file |
+            (.Vulnerabilities[]? | [.Severity, $file, .VulnerabilityID, .PkgName, .InstalledVersion, .FixedVersion]),
+            (.Secrets[]? | [.Severity, $file, .RuleID, .StartLine]),
+            (.Misconfigurations[]? | select(.Status == "FAIL") | [.Severity, $file, .ID])
+            | @tsv' "$report"
+          trivy convert --scanners vuln,secret,misconfig --table-mode summary \
+            --format table --severity HIGH,CRITICAL --exit-code 1 "$report"
