@@ -1505,6 +1505,143 @@ test('mandala creates linked records and the same task opens across the three vi
   expect(await desktop.locator(`.calendar-day[data-day="${date}"]`).getAttribute('aria-pressed')).toBe('true');
 }, 30_000);
 
+const longTaskTitle = 'Подготовить и согласовать программу конференции с участниками и партнёрами, проверить материалы и отправить приглашения';
+
+for (const [width, height, title] of [
+  [320, 568, longTaskTitle],
+  [375, 667, longTaskTitle],
+  [390, 844, 'Ш'.repeat(120)],
+  [690, 375, longTaskTitle],
+  [691, 650, longTaskTitle],
+  [740, 320, longTaskTitle],
+  [740, 360, longTaskTitle],
+  [844, 390, longTaskTitle],
+  [1024, 768, 'Ш'.repeat(120)],
+] as const) {
+  test(`a dated task with a long title can be opened in the calendar by touch at ${width}x${height}`, async () => {
+    const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+    const task = await databaseClient.task.create({ data: {
+      plannerId, title, date: new Date(today), description: 'Подробности встречи.\n'.repeat(40).trim(),
+    } });
+    const phone = await newPage(true);
+    await phone.setViewportSize({ width, height });
+    await openPlanner(phone);
+    await section(phone, 'Задачи');
+    await phone.locator(`[data-task-id="${task.id}"]`).tap();
+
+    const url = new URL(`/api/tasks/${task.id}`, server.url).href;
+    expect((await phone.request.patch(url, { headers: { 'If-Match': '"1"' }, data: { date } })).status()).toBe(200);
+    await returnToTab(phone);
+    const card = phone.locator('.tasks-detail-body');
+    const link = card.getByRole('button', { name: 'Показать в календаре' });
+    await card.getByText('29 ноября', { exact: true }).waitFor({ state: 'attached' });
+    if (width < height) {
+      expect(await isVisibleInScrollport(link, '.planner-tasks')).toBe(true);
+      expect(await isVisibleInScrollport(link, '.records-copy')).toBe(true);
+      expect(await receivesTapAtCenter(link)).toBe(true);
+    }
+    await card.getByRole('button', { name: 'Удалить задачу' }).press('Tab');
+    expect(await link.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    if (width >= height) await link.scrollIntoViewIfNeeded();
+    expect(await isVisibleInScrollport(link, '.records-copy')).toBe(true);
+    expect(await isVisibleInScrollport(link, '.records-core')).toBe(true);
+    expect(await isVisibleInScrollport(link, '.planner-tasks')).toBe(true);
+    const button = (await link.boundingBox())!;
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(await receivesTapAtCenter(link)).toBe(true);
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const { x, y, width: linkWidth, height: linkHeight } = (await link.boundingBox())!;
+    await phone.touchscreen.tap(x + linkWidth / 2, y + linkHeight / 2);
+    await phone.locator(`.calendar-day[data-day="${date}"][aria-pressed="true"]`).waitFor();
+    await phone.locator('#preview-agenda').getByText(title, { exact: true }).waitFor();
+  }, 30_000);
+}
+
+function receivesTapAtCenter(control: Locator) {
+  return control.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+}
+
+for (const [width, height] of [[320, 568], [375, 667]]) {
+  test(`task filters stay above a long card at ${width}px`, async () => {
+    const { plannerId, project } = await seedLinks();
+    await seedTask(longTaskTitle);
+    const linked = await databaseClient.task.create({ data: {
+      plannerId, projectId: project.id, title: 'Встреча проекта', date: new Date(date),
+    } });
+    const phone = await newPage(true);
+    await phone.setViewportSize({ width, height });
+    await openPlanner(phone);
+    await section(phone, 'Задачи');
+    await phone.locator('.tasks-list').getByText(longTaskTitle, { exact: true }).tap();
+    const filters = phone.getByText('Фильтры', { exact: true });
+    await filters.tap();
+    const projectFilter = phone.getByRole('combobox', { name: 'Проект', exact: true });
+    for (const name of ['Просмотр задач', 'Ответственный', 'Проект']) {
+      const field = phone.getByRole('combobox', { name, exact: true });
+      expect(await receivesTapAtCenter(field)).toBe(true);
+    }
+    await projectFilter.tap();
+    await projectFilter.selectOption(project.id);
+    await phone.getByRole('heading', { name: linked.title, exact: true }).waitFor();
+    expect(await phone.locator('.tasks-row').count()).toBe(1);
+    const reset = phone.getByRole('button', { name: 'Сбросить' });
+    expect(await receivesTapAtCenter(reset)).toBe(true);
+    await reset.tap();
+    expect(await phone.locator('.tasks-row').count()).toBe(2);
+    await filters.tap();
+    await projectFilter.waitFor({ state: 'hidden' });
+    const link = phone.getByRole('button', { name: 'Показать в календаре' });
+    expect(await receivesTapAtCenter(link)).toBe(true);
+  }, 30_000);
+}
+
+for (const [width, height] of [[320, 568], [740, 360]]) {
+  test(`a task card preserves its scroll only for the same task at ${width}px`, async () => {
+    const description = 'Подробности для проверки прокрутки.\n'.repeat(30).trim();
+    const previous = await seedTask('А' + 'Ш'.repeat(119), description);
+    const remaining = await seedTask('Б' + 'Щ'.repeat(119), description);
+    const other = await newPage();
+    const phone = await newPage(true);
+    await phone.setViewportSize({ width, height });
+    await openPlanner(phone);
+    await section(phone, 'Задачи');
+    await phone.locator(`[data-task-id="${previous.id}"]`).tap();
+    const panel = phone.locator('.planner-records');
+    const card = panel.locator('.tasks-detail-body');
+    const copy = card.locator('.records-copy');
+    const list = panel.locator('.tasks-scroll');
+    const scrollport = width < height ? panel : card;
+    const listTop = await list.evaluate(el => { el.scrollTop = 25; return el.scrollTop; });
+    const copyTop = await copy.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+    const top = await scrollport.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+    expect(top).toBeGreaterThan(0);
+    expect(copyTop).toBeGreaterThan(0);
+    const url = new URL(`/api/tasks/${previous.id}`, server.url).href;
+    const updated = description + ' Готово.';
+    expect((await other.request.patch(url, { headers: { 'If-Match': '"1"' }, data: { description: updated } })).status()).toBe(200);
+    await returnToTab(phone);
+    await copy.getByText(updated, { exact: true }).waitFor({ state: 'attached' });
+    expect(await scrollport.evaluate(el => el.scrollTop)).toBe(top);
+    expect(await copy.evaluate(el => el.scrollTop)).toBe(copyTop);
+    expect(await list.evaluate(el => el.scrollTop)).toBe(listTop);
+
+    expect((await other.request.delete(url, { headers: { 'If-Match': '"2"' } })).status()).toBe(204);
+    await returnToTab(phone);
+    const heading = card.getByRole('heading', { name: remaining.title, exact: true });
+    await heading.waitFor();
+    expect(await copy.evaluate(el => el.scrollTop)).toBe(0);
+    expect(await card.evaluate(el => el.scrollTop)).toBe(0);
+    expect(await heading.evaluate(title => {
+      const y = title.getBoundingClientRect().top;
+      const panel = title.closest('.planner-records')!.getBoundingClientRect();
+      return y >= panel.top - 1 && y < panel.bottom;
+    })).toBe(true);
+  }, 30_000);
+}
+
 const longProjectTitle = 'Подготовка материалов и согласование программы конференции для участников и партнёров проекта осенью 2026 года';
 
 for (const { kind, sectionName, names, card, edit, remove } of [

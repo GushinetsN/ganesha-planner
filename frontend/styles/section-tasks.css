@@ -303,15 +303,27 @@ body:has(.planner-records) { overflow: clip; }
 .planner-tasks .tasks-row-date { grid-area: 2 / 2; text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (min-width: 691px) {
-  :is(.projects-detail-body, .people-profile).records-core {
+  .records-core {
     overflow-y: auto;
     scrollbar-width: thin;
     scrollbar-color: #737e60 transparent;
+  }
+  .records-copy:has(> .tasks-calendar-link:not([hidden])) {
+    min-block-size: 5rem;
+    overscroll-behavior-y: auto;
   }
   :is(.projects-detail-body, .people-profile) .records-copy:has(> :not([hidden])) {
     min-block-size: 1.75rem;
     overscroll-behavior-y: auto;
   }
+}
+
+@media (min-width: 691px) and (max-height: 400px) {
+  #tasks-details { padding-block-start: var(--section-list-top); }
+}
+
+@media (max-width: 690px), (pointer: coarse) {
+  .tasks-calendar-link { min-height: 44px; }
 }
 
 @media (max-width: 690px) {
@@ -330,7 +342,7 @@ body:has(.planner-records) { overflow: clip; }
   .planner-records:not([data-creating]):not(:has(.records-related:not([hidden]))) {
     grid-template-rows: minmax(0, 1fr) auto 0;
   }
-  .planner-records:is(.planner-projects, .people-view):not([data-creating]):has(.records-related:not([hidden])) {
+  .planner-records:not([data-creating]):has(.records-related:not([hidden])) {
     grid-template-rows: max-content max-content minmax(var(--records-related-min-height, 14rem), 1fr);
     margin-block-end: var(--dock-height);
     padding-block-end: 0;
@@ -338,19 +350,23 @@ body:has(.planner-records) { overflow: clip; }
     scrollbar-width: thin;
     scrollbar-color: #737e60 transparent;
   }
-  .planner-records:is(.planner-projects, .people-view) .records-scroll { overscroll-behavior-y: auto; }
-  :is(.projects-detail-body, .people-profile).records-core { flex: none; max-height: none; }
+  .planner-records .records-scroll { overscroll-behavior-y: auto; }
   :is(.projects-detail-body, .people-profile) .records-title { flex-basis: max-content; }
   :is(.projects-detail-body, .people-profile) .records-copy { max-height: 12svh; }
+  .tasks-detail-body .records-card-heading { flex-wrap: wrap; }
+  .tasks-detail-body .planner-card-actions { margin-inline-start: auto; }
+  .tasks-detail-body .records-copy { max-height: max(5rem, 12svh); }
+
   :is(.records-index, .records-related)::before { content: none; }
   :is(.records-index, .records-summary, .records-related, .records-editor) { padding: 0; }
   .records-index > .records-scroll { max-height: min(17svh, 150px); }
   .records-summary { gap: 5px; }
-  .records-core { max-height: clamp(70px, 24svh, 210px); padding: 6px 9px; }
+  .records-core { flex: none; padding: 6px 9px; }
   .records-related { gap: 6px; }
   .records-relation:first-child { max-height: 47%; }
   .records-relation .records-link { min-height: 32px; }
   .records-filters :is(input, select) { font-size: 1rem; }
+  .records-index:has(.task-filter-options) { z-index: 3; }
   .task-filter-fields { inset-inline: 2px; }
 
   .planner-records[data-creating] { grid-template: "related" minmax(0, 1fr) / minmax(0, 1fr); }
@@ -360,7 +376,18 @@ body:has(.planner-records) { overflow: clip; }
 @media (max-width: 690px) and (max-height: 680px) {
   #section:has(.planner-records) { --section-list-top: clamp(36px, 8svh, 56px); }
   .planner-records { --records-related-min-height: 7rem; }
-  .records-core { max-height: clamp(82px, 20svh, 128px); }
+  /* Keep filters and the task card at their natural heights; let the list shrink to one touch target. */
+  .planner-records:not([data-creating]):has(.tasks-detail-body:not([hidden])) {
+    grid-template:
+      "index" max-content
+      "index" max-content
+      "index" minmax(44px, max-content)
+      "summary" max-content
+      "related" minmax(0, 1fr) / minmax(0, 1fr);
+
+    .records-index { display: grid; grid-template-rows: subgrid; }
+    .records-related { min-height: var(--records-related-min-height); }
+  }
   .records-related {
     display: grid;
     grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr));

@@ -159,7 +159,7 @@
       fillFilter(project, entries.projects, project.value);
       render({ keepSelection: true });
       scroll.scrollTop = scrollTop;
-      detailCopy.scrollTop = detailsTop;
+      if (selectedTask?.id === selectedId) detailCopy.scrollTop = detailsTop;
     }
 
     function dateLabel(task) {
@@ -170,7 +170,9 @@
 
     function showDetails() {
       const creating = !editorPanel.hidden;
-      panel.dataset.selectedRecord = selectedTask?.id ?? '';
+      const selectedId = selectedTask?.id ?? '';
+      const selectionChanged = panel.dataset.selectedRecord !== selectedId;
+      panel.dataset.selectedRecord = selectedId;
       details.hidden = !selectedTask;
       details.inert = creating;
       related.hidden = creating || !selectedTask;
@@ -189,6 +191,13 @@
       showLink(ownerLink, noOwner, selectedTask.owner, selectedTask.ownerId);
       showLink(projectLink, noProject, selectedTask.project, selectedTask.projectId);
       detailCopy.scrollTop = 0;
+      if (selectionChanged) {
+        details.scrollTop = 0;
+        if (panel.scrollTop > 0) {
+          const hiddenAbove = panel.getBoundingClientRect().top - details.getBoundingClientRect().top;
+          if (hiddenAbove > 0) panel.scrollTop -= Math.ceil(hiddenAbove);
+        }
+      }
     }
 
     function showLink(link, empty, value, id) {
