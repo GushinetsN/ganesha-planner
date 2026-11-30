@@ -103,11 +103,11 @@
             </button>
           </div>
         </section>
-        <aside class="records-related" aria-label="Связи проекта" hidden>
+        <aside class="records-related" aria-label="Связи проекта" data-refresh-focus="data-action-id" hidden>
               <section class="records-relation" aria-labelledby="projects-team-title">
                 <header class="projects-subheading">
                   <h3 id="projects-team-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#people"/></svg>Люди</h3>
-                  <button class="planner-icon-action projects-team-link" type="button" aria-label="Открыть команду проекта">
+                  <button class="planner-icon-action projects-team-link" type="button" aria-label="Открыть команду проекта" data-action-id="team">
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"/></svg>
                   </button>
                 </header>
@@ -117,7 +117,7 @@
               <section class="records-relation" aria-labelledby="projects-agenda-title">
                 <header class="projects-subheading">
                   <h3 id="projects-agenda-title"><svg class="planner-subheading-icon" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#tasks"/></svg>Задачи</h3>
-                  <button class="planner-icon-action projects-all" type="button" aria-label="Все задачи проекта">
+                  <button class="planner-icon-action projects-all" type="button" aria-label="Все задачи проекта" data-action-id="tasks">
                     <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"></use></svg>
                   </button>
                 </header>

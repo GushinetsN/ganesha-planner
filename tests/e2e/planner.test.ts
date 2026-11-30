@@ -1840,6 +1840,97 @@ test('refresh keeps an open project when its renamed title leaves the search res
   expect(await page.getByRole('button', { name: 'Гамма', pressed: true }).count()).toBe(1);
 }, 30_000);
 
+async function openProjectActionProfiles(action: string) {
+  const { plannerId, project, person } = await seedLinks('Альфа');
+  const [neighbor] = await seedPrimaryList('projects', ['Бета']);
+  await databaseClient.task.createMany({ data: [project, neighbor].map(({ id }) => ({
+    plannerId, projectId: id, ownerId: person.id, title: 'Подготовить отчёт',
+  })) });
+  const [page, other] = await Promise.all([newPage(), newPage()]);
+  await Promise.all([page, other].map(async profile => {
+    await openPlanner(profile);
+    await section(profile, 'Проекты');
+    await profile.getByRole('button', { name: project.title, exact: true }).press('Enter');
+  }));
+  const link = page.getByRole('button', { name: action, exact: true });
+  await link.focus();
+  expect(await link.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  return { page, other, link, project, neighbor };
+}
+
+for (const [action, destination] of [['Все задачи проекта', 'Задачи'], ['Открыть команду проекта', 'Люди']]) {
+  test.each(['neighbor', 'empty filtered list'])(`project navigation ${action} returns focus to the %s after deletion`, async result => {
+    const { page, other, link, project, neighbor } = await openProjectActionProfiles(action);
+    const list = page.getByRole('region', { name: 'Список проектов' });
+    const search = page.getByRole('searchbox');
+    const empty = result === 'empty filtered list';
+    if (empty) {
+      await search.fill(project.title);
+      await link.focus();
+    }
+    await removeFromSection(other, 'Удалить проект');
+    await returnToTab(page);
+    await list.getByRole('button', { name: project.title, exact: true }).waitFor({ state: 'detached' });
+    const target = empty ? list : list.getByRole('button', { name: neighbor.name, pressed: true });
+    const focused = await target.evaluate(element => element.matches(':focus-visible'));
+    const visible = await isVisibleInScrollport(target, '.planner-projects');
+    await page.keyboard.press('Enter');
+    expect(await page.locator('#section-title-label').textContent()).toBe('Проекты');
+    expect(focused).toBe(true);
+    expect(visible).toBe(true);
+    expect(await search.inputValue()).toBe(empty ? project.title : '');
+    expect(await list.getByRole('button').count()).toBe(empty ? 0 : 1);
+  }, 30_000);
+
+  test(`project navigation ${action} opens the same project after a rename`, async () => {
+    const { page, other, link, project } = await openProjectActionProfiles(action);
+    const title = 'Январь';
+    const renamed = await other.request.patch(new URL('/api/projects/' + project.id, server.url).href, {
+      headers: { 'If-Match': '"1"' }, data: { title },
+    });
+    expect(renamed.status()).toBe(200);
+    await returnToTab(page);
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    expect(await link.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { level: 1, name: destination, exact: true }).waitFor();
+    const filter = page.locator('.records-filters select[name="project"]');
+    expect(await filter.inputValue()).toBe(project.id);
+    expect(await filter.locator('option:checked').textContent()).toBe(title);
+  }, 30_000);
+}
+
+test('project navigation returns focus to the project when its last team member disappears', async () => {
+  const { page, other, link, project } = await openProjectActionProfiles('Открыть команду проекта');
+  await section(other, 'Люди');
+  await removeFromSection(other, 'Удалить человека');
+  await returnToTab(page);
+  await link.waitFor({ state: 'hidden' });
+  const row = page.getByRole('button', { name: project.title, exact: true, pressed: true });
+  expect(await row.evaluate(button => button.matches(':focus-visible'))).toBe(true);
+  await page.keyboard.press('Enter');
+  expect(await page.locator('#section-title-label').textContent()).toBe('Проекты');
+}, 30_000);
+
+test('project navigation respects focus moved to search while a deletion refresh is pending', async () => {
+  const { page, other, neighbor } = await openProjectActionProfiles('Все задачи проекта');
+  await removeFromSection(other, 'Удалить проект');
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/planner', async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  const search = page.getByRole('searchbox');
+  try {
+    await Promise.all([page.waitForRequest('**/api/planner'), returnToTab(page)]);
+    await search.click();
+  } finally {
+    release.resolve();
+  }
+  await page.getByRole('heading', { name: neighbor.name, exact: true }).waitFor();
+  expect(await search.evaluate(input => input === document.activeElement)).toBe(true);
+}, 30_000);
+
 test('keeps a task section tag focused across refresh and returns to the task when it disappears', async () => {
   const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
   const label = 'полка "А"';
