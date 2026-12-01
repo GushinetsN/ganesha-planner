@@ -336,21 +336,29 @@
     return image;
   }
 
-  Promise.all([figure.decode(), loadArt('assets/ganesha-underpainting.png'), loadArt('assets/ganesha-expressions.png')])
-    .then(([, plate, atlas]) => {
-      layers = createLayers(plate, atlas);
-      render(0);
-      portrait.hidden = false;
-      figure.hidden = true;
-      reduceMotion.addEventListener('change', updatePlayback);
-      document.addEventListener('visibilitychange', updatePlayback);
-      new MutationObserver(updatePlayback).observe(planner, {
-        attributes: true,
-        attributeFilter: ['data-view'],
-      });
-      updatePlayback();
-    }).catch(() => {
-      portrait.hidden = true;
-      figure.hidden = false;
+  async function startAnimation() {
+    await figure.decode();
+    // Let the browser paint the still portrait before requesting the animation layers.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const [plate, atlas] = await Promise.all([
+      loadArt('assets/ganesha-underpainting.a928028d21f3.webp'),
+      loadArt('assets/ganesha-expressions.6dae824c9de3.webp'),
+    ]);
+    layers = createLayers(plate, atlas);
+    render(0);
+    portrait.hidden = false;
+    figure.hidden = true;
+    reduceMotion.addEventListener('change', updatePlayback);
+    document.addEventListener('visibilitychange', updatePlayback);
+    new MutationObserver(updatePlayback).observe(planner, {
+      attributes: true,
+      attributeFilter: ['data-view'],
     });
+    updatePlayback();
+  }
+
+  startAnimation().catch(() => {
+    portrait.hidden = true;
+    figure.hidden = false;
+  });
 })();

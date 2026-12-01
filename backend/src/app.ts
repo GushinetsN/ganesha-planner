@@ -26,7 +26,14 @@ export function createApp(db: PrismaClient, now = () => new Date()) {
     }, 500);
   });
 
-  const frontend = serveStatic({ root: fileURLToPath(new URL('../../frontend/', import.meta.url)) });
+  const frontend = serveStatic({
+    root: fileURLToPath(new URL('../../frontend/', import.meta.url)),
+    onFound: (path, context) => {
+      if (/\.[a-f0-9]{12}\.webp$/.test(path)) {
+        context.header('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    },
+  });
   app.get('/', frontend);
   for (const assets of ['/src/*', '/styles/*', '/assets/*']) app.get(assets, frontend);
 

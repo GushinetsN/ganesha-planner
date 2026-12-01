@@ -33,7 +33,7 @@ body {
   position: fixed;
   z-index: -1;
   inset: 0;
-  background: url("../assets/watercolor-garden.png") center / cover no-repeat;
+  background: url("../assets/watercolor-garden.b8055f7a2bc2.webp") center / cover no-repeat;
   opacity: .54;
   pointer-events: none;
 }
@@ -842,7 +842,7 @@ dialog.entry-card::backdrop { background: #51482b28; }
   width: 100%;
   height: 100%;
   filter: saturate(.74);
-  background: url("../assets/calendar-weather-sprites.png") 0 0 / 300% 400% no-repeat;
+  background: url("../assets/calendar-weather-sprites.a202ca26b342.webp") 0 0 / 300% 400% no-repeat;
 }
 .weather-moth { animation: moth-wingbeat var(--wingbeat) ease-in-out infinite alternate; }
 @keyframes moth-wingbeat {

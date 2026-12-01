@@ -35,6 +35,25 @@ afterAll(async () => {
   await database.close();
 });
 
+test('only content-versioned artwork gets immutable caching', async () => {
+  const page = await fetch(new URL('/', api.url));
+  const portrait = (await page.text()).match(/src="(assets\/ganesha-writing\.[a-f0-9]{12}\.webp)"/)?.[1];
+  if (!portrait) throw new Error('Missing versioned portrait in HTML');
+  const image = await fetch(new URL(portrait, page.url));
+  expect(image.status).toBe(200);
+  expect(image.headers.get('Content-Type')).toBe('image/webp');
+  expect(image.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable');
+  const digest = new Bun.CryptoHasher('sha256').update(await image.arrayBuffer()).digest('hex');
+  expect(portrait).toContain(`.${digest.slice(0, 12)}.webp`);
+
+  const source = await fetch(new URL('/assets/ganesha-writing.png', api.url), { method: 'HEAD' });
+  expect(source.status).toBe(200);
+  expect(source.headers.get('Cache-Control') ?? '').not.toContain('immutable');
+  const missing = await fetch(new URL('/assets/missing.000000000000.webp', api.url));
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get('Cache-Control') ?? '').not.toContain('immutable');
+});
+
 test('GET returns a valid empty snapshot on the local day of the initialized planner', async () => {
   const response = await fetch(api.url);
   expect(response.status).toBe(200);
