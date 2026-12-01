@@ -123,6 +123,64 @@ test('initial API error can be retried and the snapshot ignores old browser data
   await page.getByText('В ежедневнике пока нет людей.').waitFor();
 }, 30_000);
 
+test('animation layers wait for the still Ganesha portrait to be painted', async () => {
+  const page = await newPage();
+  const layerPath = /\/assets\/ganesha-(underpainting|expressions)\./;
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (layerPath.test(request.url())) requests.push(request.url());
+  });
+  await page.route('**/styles/style.css*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: await response.text() + '\n#ganesha img { visibility: hidden; }' });
+  });
+
+  await openPlanner(page);
+  const figure = page.locator('#ganesha img');
+  await figure.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    for (let frame = 0; frame < 4; frame++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+  });
+  expect(requests).toEqual([]);
+
+  await figure.evaluate(image => { image.style.visibility = 'visible'; });
+  await page.locator('.ganesha-portrait').waitFor();
+  const paintedAt = await page.evaluate(() => new Promise<number>(resolve => {
+    const observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        const { identifier, renderTime } = entry.toJSON();
+        if (identifier === 'ganesha-portrait') {
+          observer.disconnect();
+          resolve(renderTime);
+        }
+      }
+    });
+    observer.observe({ type: 'element', buffered: true });
+  }));
+  expect(paintedAt).toBeGreaterThan(0);
+  expect(requests).toHaveLength(2);
+  for (const url of requests) {
+    const requestStart = await page.evaluate(url =>
+      (performance.getEntriesByName(url, 'resource')[0] as PerformanceResourceTiming).requestStart, url);
+    expect(requestStart).toBeGreaterThanOrEqual(paintedAt);
+  }
+}, 30_000);
+
+test('the Ganesha animation still starts without Element Timing', async () => {
+  const page = await newPage();
+  await page.addInitScript(() => {
+    Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', {
+      value: PerformanceObserver.supportedEntryTypes.filter(type => type !== 'element'),
+    });
+  });
+  await openPlanner(page);
+  await page.locator('.ganesha-portrait').waitFor();
+  await page.locator('#ganesha').click();
+  await page.locator('.planner[data-view="menu"]').waitFor();
+}, 30_000);
+
 test('the current section has one accessible top-level heading', async () => {
   const page = await newPage();
   await openPlanner(page);

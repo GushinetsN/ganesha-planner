@@ -338,8 +338,23 @@
 
   async function startAnimation() {
     await figure.decode();
-    // Let the browser paint the still portrait before requesting the animation layers.
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (window.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
+      await new Promise(resolve => {
+        const observer = new PerformanceObserver(list => {
+          const painted = list.getEntries().some(entry =>
+            entry.element === figure && entry.renderTime > 0 &&
+            entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0);
+          if (painted) {
+            observer.disconnect();
+            resolve();
+          }
+        });
+        observer.observe({ type: 'element', buffered: true });
+      });
+    } else {
+      // Browsers without Element Timing can only approximate the first paint.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
     const [plate, atlas] = await Promise.all([
       loadArt('assets/ganesha-underpainting.a928028d21f3.webp'),
       loadArt('assets/ganesha-expressions.6dae824c9de3.webp'),
