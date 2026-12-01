@@ -6,6 +6,13 @@
 
 Понадобятся SSH-доступ, права администрирования, свободные TCP-порты 80 и 443 и Docker Engine с Compose plugin. Для команд ниже используйте Bash из корня checkout проверенной версии. Проверьте `docker version` и `docker compose version`. Установку для конкретного выпуска Ubuntu описывает [Docker](https://docs.docker.com/engine/install/ubuntu/).
 
+В начале каждой SSH-сессии определите команды для обоих проектов:
+
+```bash
+infra() { sudo docker compose -f /opt/vps-infra/compose.yaml "$@"; }
+planner() { sudo docker compose --env-file deploy/planner/.env -f deploy/planner/compose.yaml "$@"; }
+```
+
 Общий Compose-проект `vps-infra` храните в отдельном каталоге. Он обслуживает все проекты на VPS. Для первого запуска:
 
 ```bash
@@ -13,14 +20,13 @@ sudo install -d -m 0755 /opt/vps-infra
 sudo install -m 0644 deploy/infra/{compose.yaml,pg_hba.conf,Caddyfile} /opt/vps-infra/
 sudo install -d -m 0700 /etc/vps-infra
 sudo sh -ec 'umask 077; set -C; openssl rand -hex 32 > /etc/vps-infra/postgres-password'
-infra() { sudo docker compose -f /opt/vps-infra/compose.yaml "$@"; }
 infra up -d --wait postgres
 infra create caddy
 ```
 
 Последняя команда создаёт веб-сеть и оставляет Caddy остановленным до проверки пустой базы. Пароль администратора хранится на VPS. Повторный запуск команды генерации при существующем файле завершится ошибкой, сохранив пароль.
 
-Подготовьте в менеджере паролей отдельный случайный пароль для `ganesha_app`, например 64 шестнадцатеричных символа. Откройте `infra exec -u postgres postgres psql -X -v ON_ERROR_STOP=1 -d postgres`. На **новом** экземпляре выполните:
+Для роли `ganesha_app` сгенерируйте пароль командой `openssl rand -hex 32` и сохраните его в менеджере паролей. Полученные 64 шестнадцатеричных символа подходят для прямой подстановки в `DATABASE_URL`. Откройте `infra exec -u postgres postgres psql -X -v ON_ERROR_STOP=1 -d postgres`. На **новом** экземпляре выполните:
 
 ```sql
 CREATE ROLE ganesha_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
@@ -39,8 +45,9 @@ REVOKE CONNECT ON DATABASE ganesha FROM PUBLIC;
 При первом выпуске создайте из `deploy/planner/.env.example` файл `deploy/planner/.env` с правами `0600`. Укажите пароль роли в `DATABASE_URL`. Для следующих выпусков сохраняйте этот файл и пароль. В `APP_VERSION` укажите результат `git rev-parse --short HEAD` для проверенной ревизии. Собирайте образ из чистого checkout этой ревизии.
 
 ```bash
-planner() { sudo docker compose --env-file deploy/planner/.env -f deploy/planner/compose.yaml "$@"; }
-sudo docker build -t "ganesha-planner:$(git rev-parse --short HEAD)" . &&
+release=$(git rev-parse --short HEAD)
+grep -Fxq "APP_VERSION=$release" deploy/planner/.env &&
+  sudo docker build -t "ganesha-planner:$release" . &&
   planner config -q &&
   planner run --rm --no-deps app bun run db:deploy &&
   planner up -d --wait --wait-timeout 120 app
