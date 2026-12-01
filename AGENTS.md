@@ -9,6 +9,7 @@
 | HTTP-клиент и снимок в браузере | `frontend/src/data/planner.js` |
 | HTTP-контракты и правила API | `packages/contracts/src/index.ts`, `backend/src/modules/planner/` |
 | Схема PostgreSQL и миграции | `backend/prisma/schema.prisma`, `backend/prisma/migrations/` |
+| Автоматические проверки и Trivy | `.github/workflows/` |
 | HTTP-тесты на PostgreSQL | `backend/tests/`, команды в [README API](backend/README.md) |
 | Сквозные тесты в Chromium | `tests/e2e/`, команды в [README фронтенда](frontend/README.md) |
 | План продукта и критерии приёмки | `docs/product/v1.md`, `docs/tasks/` |
