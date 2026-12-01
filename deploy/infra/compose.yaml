@@ -1,0 +1,51 @@
+name: vps-infra
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "hba_file=/etc/vps-infra/pg_hba.conf"]
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+    secrets:
+      - postgres_password
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./:/etc/vps-infra:ro
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ganesha_app", "-d", "ganesha"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - web
+
+networks:
+  web:
+    name: vps-ganesha-web
+  db:
+    name: vps-ganesha-db
+    internal: true
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  postgres_password:
+    file: ${POSTGRES_PASSWORD_PATH:-/etc/vps-infra/postgres-password}

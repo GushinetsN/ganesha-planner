@@ -1,0 +1,9 @@
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+mandala-ganesh.ru {
+	reverse_proxy ganesha-web:3000
+}

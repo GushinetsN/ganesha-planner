@@ -4,6 +4,8 @@
 
 [Открыть публичное демо](https://gushinetsn.github.io/ganesha-planner/). Демо содержит примеры и хранит пользовательские записи в браузере.
 
+[Инструкция для стенда на Ubuntu VPS](docs/operations/public-stand.md) описывает сборку образа, общую PostgreSQL, Caddy и проверку первого пустого запуска.
+
 ## Быстрый старт
 
 Установите Bun по версии из `package.json` и Docker. Скопируйте `backend/.env.example` в `backend/.env`. Из корня репозитория запустите PostgreSQL, затем примените миграции и запустите ежедневник.
