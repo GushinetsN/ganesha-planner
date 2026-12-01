@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Линтер CI, типы и тесты
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: ganesha
+          POSTGRES_PASSWORD: ganesha_test
+          POSTGRES_DB: ganesha_test
+        ports:
+          - 127.0.0.1:55433:5432
+        options: >-
+          --health-cmd "pg_isready -U ganesha -d ganesha_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgresql://ganesha:ganesha_test@127.0.0.1:55433/ganesha_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Проверить файлы GitHub Actions
+        run: |
+          docker run --rm --volume "$GITHUB_WORKSPACE:/repo:ro" --workdir /repo \
+            rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Установить зависимости
+        run: bun install --frozen-lockfile
+
+      - name: Проверить типы TypeScript
+        run: bun run typecheck
+
+      - name: Запустить HTTP-тесты
+        run: bun run test
+
+      - name: Установить Chromium и системные зависимости
+        run: bun run --bun playwright install --with-deps chromium
+
+      - name: Запустить браузерные тесты
+        run: bun run test:e2e
