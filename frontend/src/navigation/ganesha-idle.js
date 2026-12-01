@@ -74,7 +74,7 @@
   }
 
   const button = document.querySelector('#ganesha');
-  const figure = button.querySelector('img');
+  let figure = button.querySelector('img');
   const portrait = button.querySelector('canvas');
   const planner = document.querySelector('.planner');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -336,25 +336,38 @@
     return image;
   }
 
+  function waitForPortraitPaint() {
+    if (!window.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
+      // Browsers without Element Timing can only approximate the first paint.
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    return new Promise(resolve => {
+      const paints = new PerformanceObserver(list => {
+        const paint = list.getEntries().find(entry => entry.element === figure && entry.renderTime > 0);
+        if (!paint) return;
+        if (paint.intersectionRect.width && paint.intersectionRect.height) {
+          paints.disconnect();
+          resolve();
+          return;
+        }
+        // Element Timing reports each image once, even when first painted outside the viewport.
+        // Reuse the cached portrait in a fresh image to measure its first on-screen paint.
+        const visibility = new IntersectionObserver(([entry]) => {
+          if (!entry.intersectionRect.width || !entry.intersectionRect.height) return;
+          visibility.disconnect();
+          const next = figure.cloneNode();
+          figure.replaceWith(next);
+          figure = next;
+        });
+        visibility.observe(figure);
+      });
+      paints.observe({ type: 'element', buffered: true });
+    });
+  }
+
   async function startAnimation() {
     await figure.decode();
-    if (window.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
-      await new Promise(resolve => {
-        const observer = new PerformanceObserver(list => {
-          const painted = list.getEntries().some(entry =>
-            entry.element === figure && entry.renderTime > 0 &&
-            entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0);
-          if (painted) {
-            observer.disconnect();
-            resolve();
-          }
-        });
-        observer.observe({ type: 'element', buffered: true });
-      });
-    } else {
-      // Browsers without Element Timing can only approximate the first paint.
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    }
+    await waitForPortraitPaint();
     const [plate, atlas] = await Promise.all([
       loadArt('assets/ganesha-underpainting.a928028d21f3.webp'),
       loadArt('assets/ganesha-expressions.6dae824c9de3.webp'),

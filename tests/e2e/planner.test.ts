@@ -123,7 +123,10 @@ test('initial API error can be retried and the snapshot ignores old browser data
   await page.getByText('В ежедневнике пока нет людей.').waitFor();
 }, 30_000);
 
-test('animation layers wait for the still Ganesha portrait to be painted', async () => {
+test.each([
+  ['hidden', 'visibility: hidden'],
+  ['outside the viewport', 'transform: translateX(100vw)'],
+])('animation layers wait for the portrait to be painted when initially %s', async (_, style) => {
   const page = await newPage();
   const layerPath = /\/assets\/ganesha-(underpainting|expressions)\./;
   const requests: string[] = [];
@@ -132,7 +135,8 @@ test('animation layers wait for the still Ganesha portrait to be painted', async
   });
   await page.route('**/styles/style.css*', async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, body: await response.text() + '\n#ganesha img { visibility: hidden; }' });
+    const body = await response.text() + `\n#ganesha img:not([data-revealed]) { ${style}; }`;
+    await route.fulfill({ response, body });
   });
 
   await openPlanner(page);
@@ -145,13 +149,13 @@ test('animation layers wait for the still Ganesha portrait to be painted', async
   });
   expect(requests).toEqual([]);
 
-  await figure.evaluate(image => { image.style.visibility = 'visible'; });
+  await figure.evaluate(image => { image.dataset.revealed = ''; });
   await page.locator('.ganesha-portrait').waitFor();
   const paintedAt = await page.evaluate(() => new Promise<number>(resolve => {
     const observer = new PerformanceObserver(list => {
       for (const entry of list.getEntries()) {
-        const { identifier, renderTime } = entry.toJSON();
-        if (identifier === 'ganesha-portrait') {
+        const { identifier, renderTime, intersectionRect } = entry.toJSON();
+        if (identifier === 'ganesha-portrait' && intersectionRect.width > 0 && intersectionRect.height > 0) {
           observer.disconnect();
           resolve(renderTime);
         }
