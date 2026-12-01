@@ -1,0 +1,22 @@
+name: ganesha-planner
+
+services:
+  app:
+    image: ganesha-planner:${APP_VERSION:?Set APP_VERSION to the local image tag}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL for ganesha_app}
+    networks:
+      web:
+        aliases:
+          - ganesha-web
+      db: {}
+
+networks:
+  web:
+    external: true
+    name: vps-ganesha-web
+  db:
+    external: true
+    name: vps-ganesha-db
