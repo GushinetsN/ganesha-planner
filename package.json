@@ -15,7 +15,7 @@
     "test:e2e": "bun run --cwd backend test:e2e"
   },
   "overrides": {
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.2",
     "effect": "3.22.1"
   },
   "devDependencies": {
