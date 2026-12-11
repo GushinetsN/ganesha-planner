@@ -138,6 +138,18 @@ planner_release() {
     --project-directory /etc/ganesha-planner \
     --env-file /etc/ganesha-planner/app.env -f /etc/ganesha-planner/compose.yaml "$@"
 }
+
+planner_check_https() {
+  local path status
+  for path in / /api/planner; do
+    if ! status=$(curl -q -sS --max-time 10 --noproxy mandala-ganesh.ru \
+         --resolve mandala-ganesh.ru:443:127.0.0.1 --output /dev/null \
+         --write-out '%{http_code}' "https://mandala-ganesh.ru$path") || [[ "$status" != 200 ]]; then
+      printf 'Проверка HTTPS для %s не прошла (HTTP %s).\n' "$path" "${status:-000}" >&2
+      return 1
+    fi
+  done
+}
 ```
 
 После восстановления завершите сессию командой `exit`. Чтобы повторить штатный выпуск после исправления, запустите его после освобождения блокировки.
@@ -164,23 +176,130 @@ read -r -p 'Тег образа неудачного выпуска: ' failed_re
 
 Команда `resolve` меняет только журнал Prisma. Для другой миграции сначала сверьте фактическую схему и данные с её SQL. При частичном применении требуется план восстановления с учётом уже выполненных шагов. После успешного восстановления выйдите из сессии и повторите выпуск. [Подробности миграции имён](../../backend/README.md#запуск-и-миграции)
 
-### Если контейнер нового выпуска не прошёл проверку здоровья
+### Если Compose прервал замену контейнера или проверка здоровья завершилась ошибкой
 
-Если миграции завершились успешно и контейнер уже использует новый образ, исправьте конфигурацию в сессии под блокировкой. Возьмите тег целевого образа из журнала проверенного выпуска. Команды сверяют его с образом контейнера, пересоздают только `app` с исправленной конфигурацией и проверяют сайт и API.
+Работайте в сессии под общей блокировкой. Найдите последнюю попытку со строкой `Releasing …` для полного SHA текущего checkout и подтвердите успешное завершение миграций по журналу этой попытки. Сверьте журналы более поздних попыток и текущее состояние контейнера, сайта и API. Продолжайте, если сбой по-прежнему актуален и его причина устранена. Если в сервисе остался только прежний `app` и он работает, выйдите из сессии и повторите выпуск штатной командой. Это подходит после успешного автоматического отката и при прерывании до создания временной замены. Если после прерванного отката прежний `app` остался в состоянии `created` или `exited`, восстановите целевой выпуск командой ниже.
+
+Возьмите из одной строки `Releasing …; previous image is …` полный SHA выпуска, прежний образ с тегом и его ID. Перед заменой команда сверит образ в конфигурации Compose и проверит статус Prisma для целевого выпуска. Если выпуск или автоматический откат прервались во время замены, Compose может оставить временный контейнер с целевым или прежним образом. Команда сверит образы и удалит только проверенные остановленные временные контейнеры, которые могут помешать Compose.
 
 ```bash
-read -r -p 'Тег целевого образа: ' failed_release
-[[ "$failed_release" =~ ^[0-9a-f]{7,40}$ ]] &&
-  image_ref=$(docker inspect --format '{{.Config.Image}}' ganesha-planner-app-1) &&
-  [[ "$image_ref" == "ganesha-planner:$failed_release" ]] &&
-  planner_release "$failed_release" up -d --force-recreate --no-deps --wait --wait-timeout 120 app &&
-  curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/ &&
-  curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/api/planner
+recover_planner_app() {
+  local release_sha checkout_sha release_tag target_ref compose_ref target_id previous_ref previous_id confirmation
+  local listed id details name image_ref image_id state health oneoff
+  local canonical_id='' named_canonical_id previous_container_id='' previous_container_state=''
+  local -a container_ids=() temporary_ids=() temporary_names=() rollback_temporary_names=()
+
+  if ! IFS= read -r -p 'Полный SHA из строки Releasing: ' release_sha ||
+     ! read -r -p 'Прежний образ с тегом и его ID из этой строки: ' previous_ref previous_id ||
+     [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ ||
+        ! "$previous_ref" =~ ^ganesha-planner:[0-9a-f]{7,40}$ ||
+        ! "$previous_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf '%s\n' 'Восстановление остановлено. Сверьте данные со строкой Releasing.' >&2
+    return 1
+  fi
+
+  if ! checkout_sha=$(git -C /opt/ganesha-planner rev-parse --verify HEAD) ||
+     [[ "$checkout_sha" != "$release_sha" ]] ||
+     ! release_tag=$(git -C /opt/ganesha-planner rev-parse --short "$release_sha") ||
+     [[ ! "$release_tag" =~ ^[0-9a-f]{7,40}$ ]]; then
+    printf '%s\n' 'Восстановление остановлено. Checkout должен соответствовать SHA выпуска.' >&2
+    return 1
+  fi
+  target_ref="ganesha-planner:$release_tag"
+  if ! compose_ref=$(planner_release "$release_tag" config --images app) || [[ "$compose_ref" != "$target_ref" ]]; then
+    printf 'Восстановление остановлено. Compose должен использовать образ %s.\n' "$target_ref" >&2
+    return 1
+  fi
+  target_id=$(docker image inspect --format '{{.Id}}' "$target_ref") || return 1
+  [[ "$target_id" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+  planner_release "$release_tag" ps --all app || return 1
+  IFS= read -r -p 'Сбой актуален, миграции выпуска завершены. Введите yes: ' confirmation &&
+    [[ "$confirmation" == yes ]] || return 1
+  planner_release "$release_tag" run --rm --no-deps -T app \
+    bun run --cwd backend --bun prisma migrate status </dev/null || return 1
+
+  listed=$(docker container ls --all --quiet --no-trunc \
+    --filter label=com.docker.compose.project=ganesha-planner \
+    --filter label=com.docker.compose.service=app) || return 1
+  if [[ -n "$listed" ]]; then
+    mapfile -t container_ids <<< "$listed"
+  fi
+  for id in "${container_ids[@]}"; do
+    [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
+    details=$(docker container inspect --format \
+      '{{.Name}} {{.Config.Image}} {{.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{if eq (index .Config.Labels "com.docker.compose.oneoff") "True"}}True{{else}}False{{end}}' "$id") || return 1
+    IFS=' ' read -r name image_ref image_id state health oneoff <<< "$details"
+    [[ "$oneoff" == True ]] && continue
+    if [[ ! "$state" =~ ^(created|dead|exited|restarting|running)$ ||
+          ! "$health" =~ ^(healthy|none|starting|unhealthy)$ ]]; then
+      printf 'Восстановление остановлено. Неизвестное состояние контейнера %s (%s, %s).\n' "$name" "$state" "$health" >&2
+      return 1
+    fi
+    if [[ "$name" == /ganesha-planner-app-1 ]]; then
+      canonical_id=$id
+      if [[ "$image_ref" == "$target_ref" && "$image_id" == "$target_id" ]]; then
+        continue
+      fi
+      if [[ "$image_ref" == "$previous_ref" && "$image_id" == "$previous_id" ]]; then
+        previous_container_id=$id
+        previous_container_state=$state
+        continue
+      fi
+    fi
+    if [[ "$name" =~ ^/[0-9a-f]{12}_ganesha-planner-app-1$ &&
+          ( ( "$image_ref" == "$target_ref" && "$image_id" == "$target_id" ) ||
+            ( "$image_ref" == "$previous_ref" && "$image_id" == "$previous_id" ) ) &&
+          ( "$state" == created || "$state" == exited ) ]]; then
+      temporary_ids+=("$id")
+      temporary_names+=("$name")
+      if [[ "$image_ref" == "$previous_ref" && "$image_id" == "$previous_id" ]]; then
+        rollback_temporary_names+=("$name")
+      fi
+      continue
+    fi
+    printf 'Восстановление остановлено. Неожиданный контейнер app %s (%s, %s).\n' "$name" "$image_ref" "$state" >&2
+    return 1
+  done
+
+  named_canonical_id=$(docker container ls --all --quiet --no-trunc \
+    --filter 'name=^/ganesha-planner-app-1$') || return 1
+  if [[ "$named_canonical_id" != "$canonical_id" ]]; then
+    printf '%s\n' 'Восстановление остановлено. Имя ganesha-planner-app-1 занято непроверенным контейнером.' >&2
+    return 1
+  fi
+
+  if [[ -n "$canonical_id" ]]; then
+    for name in "${rollback_temporary_names[@]}"; do
+      if [[ "$name" != "/${canonical_id:0:12}_ganesha-planner-app-1" ]]; then
+        printf 'Восстановление остановлено. Временный контейнер отката %s не соответствует текущему app.\n' "$name" >&2
+        return 1
+      fi
+    done
+  fi
+  if [[ -n "$previous_container_id" &&
+        " ${temporary_names[*]} " != *" /${previous_container_id:0:12}_ganesha-planner-app-1 "* &&
+        ( ${#temporary_ids[@]} -ne 0 || ! "$previous_container_state" =~ ^(created|exited)$ ) ]]; then
+    printf '%s\n' 'Восстановление остановлено. У прежнего контейнера нет ожидаемой временной замены.' >&2
+    return 1
+  fi
+  if [[ -z "$canonical_id" && ${#temporary_ids[@]} -gt 0 ]]; then
+    temporary_ids=("${temporary_ids[@]:1}")
+  fi
+  if (( ${#temporary_ids[@]} )); then
+    docker container rm "${temporary_ids[@]}" || return 1
+  fi
+
+  planner_release "$release_tag" up -d --force-recreate --no-deps --wait --wait-timeout 120 app &&
+    planner_check_https
+}
+recover_planner_app
 ```
 
 ### Возврат предыдущего образа
 
 Из журнала проблемного выпуска возьмите тег собранного образа. Тег и ID предыдущего образа возьмите из строки `Releasing …; previous image is …` того же запуска.
+
+Выполняйте откат, если в сервисе остался один обычный контейнер `ganesha-planner-app-1`. При прерванной замене сначала выполните [восстановление приложения](#если-compose-прервал-замену-контейнера-или-проверка-здоровья-завершилась-ошибкой), затем заново оцените необходимость отката.
 
 Выполните блок целиком в сессии восстановления под общей блокировкой. Сопоставьте тег и время создания контейнера с журналами выбранной и более поздних попыток. Один тег может остаться после пересоздания контейнера. Если более поздняя проверка выпуска прошла успешно, в том числе со строкой `Already deployed: …`, прекратите откат по журналу старого сбоя. Повторный запуск может подтвердить работоспособность того же контейнера без пересоздания. Проверьте текущее состояние контейнера, сайта и API. Если сведения о более поздних попытках недоступны или текущий сбой не подтверждён, остановитесь.
 
@@ -188,8 +307,10 @@ read -r -p 'Тег целевого образа: ' failed_release
 
 ```bash
 rollback_planner_release() {
-  local failed_release rollback_release rollback_image_id
+  local failed_release rollback_release rollback_image_id compose_ref
   local snapshot current_snapshot container_id image_ref active_image_id created_at confirmation local_image_id
+  local listed id oneoff
+  local -a app_ids=()
   local container=ganesha-planner-app-1
   local format='{{.Id}} {{.Config.Image}} {{.Image}} {{.Created}}'
   local -a postgres=(docker compose -f /opt/vps-infra/compose.yaml exec -T -u postgres postgres)
@@ -232,16 +353,37 @@ rollback_planner_release() {
     printf '%s\n' 'Откат остановлен. Предыдущий образ недоступен или его ID отличается от ID в журнале.' >&2
     return 1
   fi
+  if ! compose_ref=$(planner_release "$rollback_release" config --images app) ||
+     [[ "$compose_ref" != "ganesha-planner:$rollback_release" ]]; then
+    printf 'Откат остановлен. Compose должен использовать образ ganesha-planner:%s.\n' "$rollback_release" >&2
+    return 1
+  fi
   if ! current_snapshot=$(docker container inspect --format "$format" "$container") ||
      [[ "$current_snapshot" != "$snapshot" ]]; then
     printf '%s\n' 'Откат остановлен. Сведения о текущем контейнере изменились или стали недоступны.' >&2
     return 1
   fi
 
+  if ! listed=$(docker container ls --all --quiet --no-trunc \
+      --filter label=com.docker.compose.project=ganesha-planner \
+      --filter label=com.docker.compose.service=app); then
+    printf '%s\n' 'Откат остановлен. Не удалось получить список контейнеров app.' >&2
+    return 1
+  fi
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    oneoff=$(docker container inspect --format \
+      '{{if eq (index .Config.Labels "com.docker.compose.oneoff") "True"}}True{{else}}False{{end}}' "$id") || return 1
+    [[ "$oneoff" == True ]] || app_ids+=("$id")
+  done <<< "$listed"
+  if [[ ${#app_ids[@]} -ne 1 || "${app_ids[0]}" != "$container_id" ]]; then
+    printf '%s\n' 'Откат остановлен. Нужен один проверенный контейнер app. При прерывании замены сначала выполните восстановление приложения и заново оцените необходимость отката.' >&2
+    return 1
+  fi
+
   planner_release "$rollback_release" up -d --no-deps --wait --wait-timeout 120 app &&
     planner_release "$rollback_release" ps --all app &&
-    curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/ &&
-    curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/api/planner
+    planner_check_https
 }
 rollback_planner_release
 ```
