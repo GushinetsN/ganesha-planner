@@ -189,7 +189,7 @@
       const remaining = new Map(entries.map(entry => [entry.id, entry]));
       for (const side of ['nextElementSibling', 'previousElementSibling']) {
         for (let row = removedRow[side]; row; row = row[side]) {
-          const entry = remaining.get(row.firstElementChild.getAttribute(list.dataset.refreshFocus));
+          const entry = remaining.get(row.querySelector('[' + list.dataset.refreshFocus + ']')?.getAttribute(list.dataset.refreshFocus));
           if (entry) return entry;
         }
       }
@@ -299,7 +299,7 @@
     const active = document.activeElement;
     if (!sectionBody.contains(active)) return;
     const list = active.closest('[data-refresh-focus]');
-    const attribute = list?.dataset.refreshFocus;
+    const attribute = list && (active.dataset.completionId ? 'data-completion-id' : list.dataset.refreshFocus);
     const key = attribute && active.getAttribute(attribute);
     if (!key) return;
 
@@ -353,6 +353,36 @@
   }
 
   data.subscribe(syncData);
+  const pendingCompletions = new Set();
+  planner.addEventListener('click', async event => {
+    const button = event.target.closest('.task-check');
+    if (!button) return;
+    const id = button.dataset.completionId;
+    const task = data.entries().tasks.find(entry => entry.id === id);
+    if (!task || pendingCompletions.has(id)) return;
+    const errorBox = button.closest('#task-card')?.querySelector('.completion-error');
+    const report = message => {
+      if (errorBox?.closest('dialog[open]')) errorBox.textContent = message;
+      else creation.notify(message);
+    };
+    if (!data.ensureTaskVersions()) {
+      report('Обновляем список задач. После загрузки повторите действие.');
+      return;
+    }
+    if (errorBox) errorBox.textContent = '';
+    const completed = !task.completed;
+    pendingCompletions.add(id);
+    button.setAttribute('aria-busy', 'true');
+    try {
+      await data.writeRecord('tasks', { completed }, task);
+    } catch (problem) {
+      if (problem.current?.completed !== completed) report(problem.message);
+      if (!problem.rejected) void data.refresh();
+    } finally {
+      pendingCompletions.delete(id);
+      button.removeAttribute('aria-busy');
+    }
+  });
   retry.addEventListener('click', async () => {
     await data.refresh();
     if (load.hidden && document.activeElement === document.body) sectionTitle.focus();

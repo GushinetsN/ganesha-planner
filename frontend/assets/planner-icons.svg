@@ -59,7 +59,7 @@
       <path d="M6 14L8 16 6 18 4 16Z M31 19L33 21 31 23 29 21Z" stroke="#aa8046"/>
     </g>
   </symbol>
-  <symbol id="create" viewBox="0 0 40 40">
+  <symbol id="create-rosette" viewBox="0 0 40 40">
     <g fill="none" stroke="#a67b40" stroke-width="1.1" stroke-linejoin="round">
       <circle cx="20" cy="20" r="18" stroke-dasharray=".1 2.4" stroke-linecap="round"/>
       <circle cx="20" cy="20" r="15.2" stroke-width=".8"/>
@@ -70,8 +70,11 @@
         <use href="#petal" transform="rotate(270 20 20)"/><use href="#petal" transform="rotate(315 20 20)"/>
       </g>
       <circle cx="20" cy="20" r="7.2" fill="#fff5dd"/>
-      <path d="M20 15.9V24.1M15.9 20H24.1" stroke="#795426" stroke-width="2" stroke-linecap="round"/>
     </g>
+  </symbol>
+  <symbol id="create" viewBox="0 0 40 40">
+    <use href="#create-rosette"/>
+    <path d="M20 15.9V24.1M15.9 20H24.1" fill="none" stroke="#795426" stroke-width="2" stroke-linecap="round"/>
   </symbol>
   <view id="dropdown" viewBox="0 0 40 40"/>
   <use href="#direction" transform="rotate(90 20 20)"/>

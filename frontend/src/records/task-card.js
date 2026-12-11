@@ -17,6 +17,19 @@
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
   });
 
+  const taskCheckIcon = document.querySelector('#task-check-icon').content;
+  window.taskCompletionButton = (task, button = document.createElement('button')) => {
+    button.type = 'button';
+    button.className = 'task-check';
+    button.dataset.completionId = task.id;
+    button.setAttribute('role', 'checkbox');
+    button.setAttribute('aria-checked', String(task.completed));
+    button.setAttribute('aria-label', 'Выполнено — ' + task.title);
+    button.title = task.completed ? 'Снять отметку' : 'Отметить выполненной';
+    if (!button.firstElementChild) button.append(taskCheckIcon.cloneNode(true));
+    return button;
+  };
+
   window.printPlannerTags = (list, values, onTag) => {
     list.replaceChildren();
     for (const value of values ?? []) {
@@ -93,6 +106,7 @@
 
     function showTask(task) {
       activeTask = task;
+      window.taskCompletionButton(task, dialog.querySelector('.task-check'));
       title.textContent = task.title;
       time.hidden = !task.date;
       undated.hidden = Boolean(task.date);
@@ -113,6 +127,7 @@
     }
 
     function open(task, trigger, back, point, restoreCalendarFocus) {
+      dialog.querySelector('.completion-error').textContent = '';
       const section = trigger.closest('#section-body');
       returnFocus = (closingDialog = dialog) => {
         const active = document.activeElement;

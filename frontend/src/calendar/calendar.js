@@ -62,29 +62,6 @@
     return element;
   }
 
-  function bindMandalaReveal(body) {
-    function reveal(cell, property) {
-      if (!cell) {
-        body.style.removeProperty(property);
-        return;
-      }
-      const { top, right, bottom, left, width, height } = body.getBoundingClientRect();
-      const bounds = cell.getBoundingClientRect();
-      const edges = [(bounds.top - top) / height, (right - bounds.right) / width,
-        (bottom - bounds.bottom) / height, (bounds.left - left) / width];
-      body.style.setProperty(property, 'inset(' + edges.map(edge => (edge * 100) + '%').join(' ') + ')');
-    }
-
-    body.addEventListener('pointerover', event => {
-      if (event.pointerType !== 'touch') reveal(event.target.closest('.calendar-cell'), '--hover-reveal');
-    });
-    body.addEventListener('pointerleave', () => reveal(null, '--hover-reveal'));
-    body.addEventListener('focusin', event => {
-      if (event.target.matches(':focus-visible')) reveal(event.target.closest('.calendar-cell'), '--focus-reveal');
-    });
-    body.addEventListener('focusout', () => reveal(null, '--focus-reveal'));
-  }
-
   window.createPlannerCalendar = (title, openTask, readEntries) => {
     const sheet = title.closest('.sheet');
     const weather = window.createCalendarWeather(sheet.querySelector('.calendar-weather'));
@@ -106,6 +83,7 @@
     const preview = document.querySelector('#calendar-preview');
     const previewTitle = document.querySelector('#preview-title');
     const previewWeekday = document.querySelector('#preview-weekday');
+    const progress = document.querySelector('#preview-progress');
     const previewAgenda = document.querySelector('#preview-agenda');
     const previewEmpty = document.querySelector('#preview-empty');
 
@@ -145,9 +123,10 @@
     function calendarFocusReturn(button) {
       const sourceGrid = grid;
       const area = grid.contains(button) ? grid : previewAgenda;
-      const { day, task, taskDay } = button.dataset;
+      const { day, task, taskDay, completionId } = button.dataset;
       const previousDay = day ?? taskDay ?? shown;
-      const selector = task ? `[data-task="${CSS.escape(task)}"]`
+      const selector = completionId ? `[data-completion-id="${CSS.escape(completionId)}"]`
+        : task ? `[data-task="${CSS.escape(task)}"]`
         : taskDay ? `[data-task-day="${taskDay}"]:not([data-task])` : `[data-day="${day}"]`;
       return () => {
         if (grid !== sourceGrid || area.closest('[hidden], [inert]')) return;
@@ -178,7 +157,9 @@
     function renderAgenda(list, key, empty) {
       const entries = tasksFor(key, availableTasks).sort((a, b) =>
         (a.time || '24:00').localeCompare(b.time || '24:00'));
-      list.replaceChildren(...entries.map(({ id, time, title, project, owner }) => {
+      progress.textContent = `Выполнено ${entries.filter(task => task.completed).length} из ${entries.length}`;
+      list.replaceChildren(...entries.map(task => {
+        const { id, time, title, project, owner } = task;
         const row = makeElement('li');
         const item = makeElement('button', 'agenda-item');
         item.type = 'button';
@@ -194,7 +175,7 @@
         const meta = [project, owner].filter(Boolean).join(' · ');
         if (meta) description.append(makeElement('small', 'agenda-meta', meta));
         item.append(description, agendaArrow.cloneNode(true));
-        row.append(item);
+        row.append(window.taskCompletionButton(task), item);
         return row;
       }));
       empty.hidden = entries.length > 0;
@@ -217,12 +198,17 @@
       preview.scrollTop = 0;
     }
 
-    function renderDay(date) {
+    function renderDay(date, index) {
       const key = dayKey(date);
       const tasks = tasksFor(key, availableTasks);
       const summary = tasks.length > 1 ? taskCountLabel(tasks.length) : tasks[0]?.short;
       const cell = makeElement('td', 'calendar-cell');
       cell.dataset.calendarDay = key;
+      const complete = tasks.length > 0 && tasks.every(task => task.completed);
+      cell.classList.toggle('day-complete', complete);
+      // Each cell reveals its own tile of the same seven-column, six-row mandala.
+      cell.style.setProperty('--mandala-x', (index % 7) * 100 / 6 + '%');
+      cell.style.setProperty('--mandala-y', Math.floor(index / 7) * 100 / 5 + '%');
       const button = makeElement('button', 'calendar-day');
       button.type = 'button';
       button.dataset.day = key;
@@ -231,6 +217,7 @@
       button.setAttribute('aria-label', headingDate(fullDate, date) +
         (summary ? '. ' + summary : ''));
       button.setAttribute('aria-pressed', String(key === pinned));
+      if (complete) button.setAttribute('aria-description', 'Все задачи выполнены');
       if (key === dayKey(today)) button.setAttribute('aria-current', 'date');
       if (date.getUTCMonth() !== month.getUTCMonth()) button.classList.add('outside-month');
       button.append(makeElement('span', 'calendar-number', String(date.getUTCDate())));
@@ -261,12 +248,10 @@
       const dates = monthDays(month);
       const weeks = Array.from({ length: 6 }, (_, week) => {
         const row = makeElement('tr');
-        row.append(...dates.slice(week * 7, week * 7 + 7).map(renderDay));
+        row.append(...dates.slice(week * 7, week * 7 + 7).map((date, column) => renderDay(date, week * 7 + column)));
         return row;
       });
       const body = grid.tBodies[0];
-      body.style.removeProperty('--hover-reveal');
-      body.style.removeProperty('--focus-reveal');
       body.replaceChildren(...weeks);
       updatePreview();
     }
@@ -363,7 +348,6 @@
 
       refresh();
       if (selectedDate && hasDate) selectDay(selectedDate);
-      bindMandalaReveal(grid.tBodies[0]);
       grid.addEventListener('click', event => {
         const button = event.target.closest('[data-day], [data-task-day]');
         if (!button) return;

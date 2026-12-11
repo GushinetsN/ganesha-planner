@@ -196,6 +196,30 @@ button.agenda-item:focus-visible, .agenda li:focus-visible { outline-offset: -1p
 .agenda-meta { display: block; margin-top: 3px; font-size: .72rem; color: var(--muted); }
 .agenda-empty { margin: 6px 0; color: var(--muted); font-size: .8rem; }
 
+li:has(> .task-check), .task-heading-label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.task-heading-label { align-items: start; }
+.task-heading-label h2 { overflow-wrap: anywhere; }
+.task-check {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  border: 0; padding: 0; border-radius: 6px; background: transparent;
+  color: var(--muted); cursor: pointer;
+}
+.agenda .task-check { align-self: start; }
+.task-check > svg { width: 100%; height: 100%; display: block; pointer-events: none; }
+.task-check-mark { display: none; }
+.task-check[aria-checked="true"] .task-check-mark { display: inline; }
+.task-check:is(:hover, :focus-visible) { background: var(--control-wash); }
+.task-check[aria-busy="true"] { cursor: progress; }
+.task-check[aria-checked="true"] + :is(h2, button) :is(.agenda-name, .tasks-row-title, .projects-task-title),
+.task-check[aria-checked="true"] + h2 { color: var(--muted); }
+.completion-error:empty { display: none; }
+
 dialog.task-card {
   position: fixed;
   inset: auto var(--task-right, 12px) var(--task-bottom, 12px) auto;
@@ -932,15 +956,10 @@ dialog.entry-card::backdrop { background: #51482b28; }
 .calendar-grid th { color: var(--muted); font-size: .76rem; font-weight: 500; padding: 3px 0; }
 .calendar-grid td { padding: 0; border: 1px solid var(--hairline); vertical-align: top; }
 .calendar-grid tbody { position: relative; isolation: isolate; }
-.calendar-grid tbody::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: url("../assets/calendar-mandala.svg?v=dots") center / 100% 100% no-repeat;
-  opacity: .62;
-  clip-path: var(--hover-reveal, var(--focus-reveal, inset(50%)));
-  pointer-events: none;
+.calendar-grid .calendar-cell {
+  position: relative;
+  --mandala-tile: #849578 url("../assets/calendar-mandala.svg?v=sage") var(--mandala-x) var(--mandala-y) / 700% 600% no-repeat;
+  --mandala-ink: #152923;
 }
 .calendar-day {
   --wash: 0;
@@ -959,7 +978,6 @@ dialog.entry-card::backdrop { background: #51482b28; }
   color: var(--ink); white-space: nowrap; text-overflow: ellipsis;
   font-size: clamp(.65rem, 1.26vw, .8rem); line-height: 1;
 }
-.calendar-grid .calendar-cell { position: relative; }
 .calendar-cell > .calendar-entry {
   position: absolute;
   z-index: 2;
@@ -968,7 +986,7 @@ dialog.entry-card::backdrop { background: #51482b28; }
   margin-top: 0;
   border: 0;
   border-left: 1px solid var(--control-edge);
-  background-color: #f1e4c389;
+  background-color: #f1e4c3;
   text-align: left;
   cursor: pointer;
   transition: background-color 150ms ease;
@@ -976,11 +994,19 @@ dialog.entry-card::backdrop { background: #51482b28; }
 .calendar-cell > .calendar-entry[aria-expanded="true"] { background-color: var(--control-selected); }
 .calendar-cell > .calendar-entry:is(:hover, :focus-visible, :active) { background-color: #f5e3bb; }
 .calendar-day[aria-current="date"] { --wash: .58; }
-.calendar-cell:hover > .calendar-day { --wash: .72; }
 .calendar-cell > .calendar-day:is([aria-pressed="true"], :active) { --wash: .88; }
-.calendar-cell:has(> :focus-visible) > .calendar-day { --wash: 1; }
+.calendar-cell:is(.day-complete, :has(> :focus-visible)) > .calendar-day {
+  background: var(--mandala-tile);
+  color: var(--mandala-ink);
+}
+@media (any-hover: hover) {
+  .calendar-cell:hover > .calendar-day {
+    background: var(--mandala-tile);
+    color: var(--mandala-ink);
+  }
+}
 .calendar-cell > :is(.calendar-day, .calendar-entry):focus-visible {
-  outline: 1px solid #8a602b;
+  outline: 1px solid var(--mandala-ink);
   outline-offset: -1px;
 }
 @media (forced-colors: active) {

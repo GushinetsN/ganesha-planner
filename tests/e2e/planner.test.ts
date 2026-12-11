@@ -69,6 +69,14 @@ async function section(page: Page, name: string) {
   await page.getByRole('button', { name, exact: true }).click();
 }
 
+async function tabTo(page: Page, target: Locator) {
+  for (let step = 0; step < 20; step++) {
+    if (await target.evaluate(node => node === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error('Keyboard navigation did not reach the expected control');
+}
+
 async function openTaskForm(page: Page, title: string) {
   await page.locator('#ganesha').click();
   await page.locator('[data-create="task"]').click();
@@ -233,6 +241,62 @@ test('the Today button loads a different ornament on hover and keyboard focus', 
   expect(await ornament()).not.toBe(hover);
 }, 30_000);
 
+test('completion syncs across task views and reveals only fully completed days', async () => {
+  const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
+  const project = await databaseClient.project.create({ data: { plannerId, title: 'Отчётный концерт' } });
+  const person = await databaseClient.person.create({ data: { plannerId, name: 'Ирина' } });
+  const titles = ['Проверить сцену', 'Проверить свет', 'Открыть двери', 'Собрать труппу', 'Дать звонок'];
+  await databaseClient.task.createMany({ data: titles.map((title, index) => ({
+    plannerId, title, date: new Date(today), projectId: project.id, ownerId: person.id,
+    completed: index > 1,
+  })) });
+  await databaseClient.task.create({ data: { plannerId, title: 'Вернуть ключ', date: new Date(date), completed: true } });
+  const page = await newPage();
+  await openPlanner(page);
+  const day = page.locator(`[data-calendar-day="${today}"]`);
+  const otherDay = page.locator(`[data-calendar-day="${date}"]`);
+  const progress = page.locator('#preview-progress');
+  const agenda = page.locator('#preview-agenda');
+  const check = (scope: Locator, title: string) => scope.getByRole('checkbox', { name: 'Выполнено — ' + title, exact: true });
+  await day.locator('.calendar-day').hover({ position: { x: 8, y: 6 } });
+  const hovered = await day.screenshot();
+  await progress.hover();
+  expect(await progress.textContent()).toBe('Выполнено 3 из 5');
+  expect(await day.evaluate(el => el.classList.contains('day-complete'))).toBe(false);
+  await check(agenda, titles[0]).click();
+  await page.getByText('Выполнено 4 из 5', { exact: true }).waitFor();
+  expect(await page.locator('#task-card').isVisible()).toBe(false);
+  await agenda.getByRole('button', { name: new RegExp(titles[1]) }).click();
+  const card = page.getByRole('dialog', { name: titles[1], exact: true });
+  await check(card, titles[1]).click();
+  await day.locator('.calendar-day[aria-description="Все задачи выполнены"]').waitFor();
+  await card.getByRole('button', { name: 'Закрыть карточку' }).click();
+  await progress.hover();
+  expect(await progress.textContent()).toBe('Выполнено 5 из 5');
+  expect((await day.screenshot()).equals(hovered)).toBe(true);
+  expect(await otherDay.evaluate(el => el.classList.contains('day-complete'))).toBe(true);
+  await page.reload();
+  await page.getByText('Выполнено 5 из 5', { exact: true }).waitFor();
+  await otherDay.locator('.calendar-number').click();
+  await page.getByText('Выполнено 1 из 1', { exact: true }).waitFor();
+  const emptyDay = page.locator('[data-calendar-day="2026-11-30"]');
+  await emptyDay.locator('.calendar-day').click();
+  await page.getByText('Выполнено 0 из 0', { exact: true }).waitFor();
+  expect(await emptyDay.evaluate(el => el.classList.contains('day-complete'))).toBe(false);
+  for (const [name, list] of [['projects', '.projects-task-list'], ['people', '.people-related-tasks'], ['tasks', '.tasks-list']]) {
+    await page.goto(new URL('?section=' + name, server.url).href);
+    if (name === 'projects') await page.getByRole('button', { name: project.title, exact: true }).click();
+    if (name === 'people') await page.locator('.people-list [data-record-id="' + person.id + '"]').click();
+    expect(await check(page.locator(list), titles[0]).isChecked()).toBe(true);
+  }
+  await page.locator('.tasks-list').getByRole('button', { name: new RegExp(titles[0]) }).click();
+  await check(page.locator('#tasks-details'), titles[0]).click();
+  await page.locator('.tasks-list .task-check[aria-checked="false"]').waitFor();
+  await page.goto(server.url.href);
+  await page.getByText('Выполнено 4 из 5', { exact: true }).waitFor();
+  expect(await day.evaluate(el => el.classList.contains('day-complete'))).toBe(false);
+}, 45_000);
+
 test('a calendar task card fits horizontally with its action tooltips', async () => {
   const { id: plannerId } = await databaseClient.planner.findFirstOrThrow();
   const title = 'Задача из календаря';
@@ -358,6 +422,7 @@ test('keeps the rescheduled agenda button visible on refresh and after Escape', 
   const trigger = preview.getByRole('button', { name: new RegExp(title) });
   const scrollTop = () => preview.evaluate(element => element.scrollTop);
   await page.getByRole('button', { name: 'Выбрать правую карту' }).press('Tab');
+  await tabTo(page, trigger);
   await trigger.and(page.locator(':focus')).waitFor();
   expect(await isVisibleInScrollport(trigger, '#calendar-preview')).toBe(true);
   const before = await scrollTop();
@@ -398,7 +463,7 @@ test('saving an agenda task edit returns keyboard focus to the visible updated t
   await selectDay(page);
   const trigger = page.locator(`#preview-agenda [data-task="${task.id}"]`);
   await page.getByRole('button', { name: 'Выбрать правую карту' }).press('Tab');
-  await page.keyboard.press('Tab');
+  await tabTo(page, trigger);
   expect(await trigger.evaluate(button => button === document.activeElement)).toBe(true);
   await page.keyboard.press('Enter');
   const card = page.getByRole('dialog', { name: title, exact: true });
@@ -537,7 +602,10 @@ for (const surface of ['grid', 'agenda']) {
     const area = page.locator(surface === 'grid' ? '.calendar-grid' : '#preview-agenda');
     const trigger = area.getByRole('button', { name: new RegExp('^' + taskTitle) });
     if (surface === 'grid') await page.keyboard.press('Tab');
-    else await page.getByRole('button', { name: 'Выбрать правую карту' }).press('Tab');
+    else {
+      await page.getByRole('button', { name: 'Выбрать правую карту' }).press('Tab');
+      await tabTo(page, trigger);
+    }
     expect(await trigger.evaluate(button => button === document.activeElement)).toBe(true);
 
     const remote = await createRemoteCalendarTask(other, 'Черновик отчёта', today);
@@ -1055,13 +1123,10 @@ for (const last of [false, true]) {
     const list = page.getByRole('region', { name: 'Список задач' });
     const remove = page.getByRole('button', { name: 'Удалить задачу', exact: true });
     await list.focus();
-    await page.keyboard.press('Tab');
-    if (!last) await page.keyboard.press('Tab');
+    await tabTo(page, list.getByRole('button', { name: 'Бета' }));
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { name: 'Бета' }).waitFor();
-    if (!last) await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    await tabTo(page, remove);
     expect(await remove.evaluate(button => button.matches(':focus-visible'))).toBe(true);
 
     await page.keyboard.press('Enter');
@@ -2512,8 +2577,7 @@ for (const { sectionName, collection, regionName, field } of primaryLists) {
     const list = page.getByRole('region', { name: regionName, exact: true });
     const row = list.getByRole('button', { name, exact: true });
     await list.focus();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    await tabTo(page, row);
     expect(await row.evaluate(button => button.matches(':focus-visible'))).toBe(true);
     expect(await row.getAttribute('aria-pressed')).toBe('false');
 
@@ -2545,7 +2609,7 @@ for (const { sectionName, collection, regionName, field } of primaryLists) {
       if (input === 'mouse') await row.click();
       else {
         await list.focus();
-        await page.keyboard.press('Tab');
+        await tabTo(page, row);
         await page.keyboard.press('Enter');
       }
       const offset = await wheelDown(page, list);
@@ -2573,8 +2637,7 @@ for (const { sectionName, collection, regionName, field } of primaryLists) {
     const list = page.getByRole('region', { name: regionName, exact: true });
     const row = list.getByRole('button', { name: removed.name, exact: true });
     await list.focus();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    await tabTo(page, row);
     expect(await row.evaluate(button => button.matches(':focus-visible'))).toBe(true);
     expect(await row.getAttribute('aria-pressed')).toBe('false');
 

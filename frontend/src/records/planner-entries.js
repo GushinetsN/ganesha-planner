@@ -542,6 +542,6 @@
     });
     dialog.addEventListener('cancel', closeDialog);
     dialog.querySelector('[data-entry-close]').addEventListener('click', closeDialog);
-    return { leaveDraft, mountInline, openEdit, openRemoval, isOpen: () => dialog.open || discard.open };
+    return { leaveDraft, mountInline, openEdit, openRemoval, notify, isOpen: () => dialog.open || discard.open };
   };
 })();

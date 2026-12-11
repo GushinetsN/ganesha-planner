@@ -55,9 +55,9 @@
     return trigger;
   }
 
-  function listItem(content) {
+  function listItem(...content) {
     const item = element('li');
-    item.append(content);
+    item.append(...content);
     return item;
   }
 
@@ -168,7 +168,7 @@
 
     function renderAgenda() {
       const entries = window.plannerSchedule(byProject.get(activeProject) ?? [], today, period.value);
-      taskList.replaceChildren(...entries.map(task => listItem(taskButton(task, today))));
+      taskList.replaceChildren(...entries.map(task => listItem(window.taskCompletionButton(task), taskButton(task, today))));
       taskList.scrollTop = 0;
       const emptyMessage = period.value ? periods[period.value][1] : 'В проекте пока нет задач.';
       agendaStatus.textContent = entries.length ? '' : emptyMessage;

@@ -27,6 +27,7 @@
 
   function taskRow(task, today) {
     const { row, button } = buttonRow(task.title);
+    row.prepend(window.taskCompletionButton(task));
     button.dataset.task = task.id;
     button.dataset.taskBack = 'К подробностям о человеке';
     button.setAttribute('aria-haspopup', 'dialog');
