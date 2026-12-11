@@ -8,7 +8,7 @@ export const plannerId = 'f92ff2d1-44e0-4e94-91f0-bf202744efe4';
 export function toTask(task: DatabaseTask) {
   const { id, version, title, description, date, time, tags, projectId, ownerId } = task;
   return {
-    id, version, title, description, tags, projectId, ownerId,
+    id, version, title, description, tags, projectId, ownerId, completed: task.completed,
     date: date?.toISOString().slice(0, 10) ?? null,
     time: time?.toISOString().slice(11, 16) ?? null,
   };

@@ -354,6 +354,8 @@ body:has(.planner-records) { overflow: clip; }
   :is(.projects-detail-body, .people-profile) .records-title { flex-basis: max-content; }
   :is(.projects-detail-body, .people-profile) .records-copy { max-height: 12svh; }
   .tasks-detail-body .records-card-heading { flex-wrap: wrap; }
+  .tasks-detail-body .task-heading-label { display: flow-root; }
+  .tasks-detail-body .task-heading-label .task-check { float: inline-start; margin-inline-end: 4px; }
   .tasks-detail-body .planner-card-actions { margin-inline-start: auto; }
   .tasks-detail-body .records-copy { max-height: max(5rem, 12svh); }
 
@@ -374,6 +376,7 @@ body:has(.planner-records) { overflow: clip; }
 }
 
 @media (max-width: 690px) and (max-height: 680px) {
+  .tasks-detail-body .tasks-detail-title { font-size: 1.06rem; }
   #section:has(.planner-records) { --section-list-top: clamp(36px, 8svh, 56px); }
   .planner-records { --records-related-min-height: 7rem; }
   /* Keep filters and the task card at their natural heights; let the list shrink to one touch target. */

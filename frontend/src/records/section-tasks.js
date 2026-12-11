@@ -58,7 +58,7 @@
         <section id="tasks-details" class="records-summary" aria-label="Сведения о задаче">
           <div class="records-core tasks-detail-body" hidden>
             <header class="records-card-heading">
-              <h2 class="records-title tasks-detail-title" aria-live="polite"></h2>
+              <div class="task-heading-label"><button type="button" class="task-check"></button><h2 class="records-title tasks-detail-title" aria-live="polite"></h2></div>
               <div class="planner-card-actions" role="group" aria-label="Действия с задачей" data-refresh-focus="data-action-id">
                 <button class="planner-icon-action records-card-action tasks-edit" type="button" aria-label="Редактировать задачу" aria-haspopup="dialog" data-action-id="edit">
                   <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
@@ -178,6 +178,7 @@
       related.hidden = creating || !selectedTask;
       if (details.hidden) return;
       detailTitle.textContent = selectedTask.title;
+      window.taskCompletionButton(selectedTask, details.querySelector('.task-check'));
       calendarLink.hidden = !selectedTask.date;
       calendarLink.dataset.date = selectedTask.date ?? '';
       detailMeta.textContent = [dateLabel(selectedTask), selectedTask.time].filter(Boolean).join(', ') || 'Без срока';
@@ -238,7 +239,7 @@
         button.append(caption);
       }
       button.append(direction.cloneNode(true));
-      row.append(button);
+      row.append(window.taskCompletionButton(task), button);
       return row;
     }
 

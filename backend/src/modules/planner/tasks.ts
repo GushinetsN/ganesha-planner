@@ -43,7 +43,7 @@ export function taskRoutes(db: PrismaClient) {
     const { title, description, date, time, tags, projectId, ownerId } = task;
     const result = await createOnce(
       db, 'tasks', requestId, [title, description, date, time, tags, projectId, ownerId],
-      async (transaction, id) => toTask(await transaction.task.create({ data: { ...taskData(task), id, plannerId } })),
+      async (transaction, id) => toTask(await transaction.task.create({ data: { ...taskData({ ...task, completed: false }), id, plannerId } })),
       async (transaction, id) => {
         const entry = await transaction.task.findUnique({ where: { id, plannerId } });
         return entry && toTask(entry);

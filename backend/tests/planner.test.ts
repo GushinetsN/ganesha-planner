@@ -112,7 +112,7 @@ test('GET returns only the selected planner records and local-day card', async (
   expect(snapshot.people.map(record => record.id)).toEqual([person.id]);
   expect(snapshot.dailyCardId).toBe('card-002');
   expect(snapshot.tasks).toEqual([{
-    id: task.id, version: 1, title: 'Репетиция', description: '',
+    id: task.id, version: 1, title: 'Репетиция', description: '', completed: false,
     date: '2026-11-28', time: '14:10', tags: [], projectId: project.id, ownerId: person.id,
   }]);
 });
@@ -151,10 +151,10 @@ test('POST saves title-only and dated tasks and GET returns their exact fields',
 
   const snapshot = plannerSnapshotSchema.parse(await (await fetch(api.url)).json());
   expect(snapshot.tasks.find(task => task.id === a.id)).toEqual({
-    id: a.id, version: 1, title: 'Только название', date: null, time: null,
+    id: a.id, version: 1, title: 'Только название', date: null, time: null, completed: false,
     description: '', tags: [], projectId: null, ownerId: null,
   });
-  expect(snapshot.tasks.find(task => task.id === b.id)).toEqual({ ...fields, id: b.id, version: 1 });
+  expect(snapshot.tasks.find(task => task.id === b.id)).toEqual({ ...fields, id: b.id, version: 1, completed: false });
 });
 
 test('POST rejects invalid fields and both links from another planner without inserting a task', async () => {
@@ -246,6 +246,17 @@ test('PATCH applies only supplied fields and validates the resulting schedule', 
   expect(taskSchema.parse(await response.json())).toEqual({
     ...task, ...fields, description: 'Новый текст', version: 2,
   });
+});
+
+test('completion survives replay and editing, and can be undone', async () => {
+  const body = { requestId: crypto.randomUUID(), title: 'Проверить сцену' };
+  const task = taskSchema.parse(await (await postTask(body)).json());
+  expect((await changeTask(task.id, 1, { completed: 'true' })).status).toBe(422);
+  expect(await (await changeTask(task.id, 1, { completed: true })).json()).toMatchObject({ completed: true, version: 2 });
+  expect((await changeTask(task.id, 1, { completed: false })).status).toBe(412);
+  expect(await (await postTask(body)).json()).toMatchObject({ id: task.id, completed: true });
+  expect(await (await changeTask(task.id, 2, { title: 'Проверить свет' })).json()).toMatchObject({ completed: true, version: 3 });
+  expect(await (await changeTask(task.id, 3, { completed: false })).json()).toMatchObject({ completed: false, version: 4 });
 });
 
 test('one concurrent PATCH wins, stale PATCH and DELETE return the current task', async () => {

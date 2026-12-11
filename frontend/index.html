@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ежедневник Ганеши</title>
-  <link rel="stylesheet" href="styles/style.css?v=webp-art">
+  <link rel="stylesheet" href="styles/style.css?v=calendar-sage">
   <link rel="stylesheet" href="styles/calendar-deck.css?v=day-card-layout">
   <link rel="stylesheet" href="styles/section-people.css?v=right-entry">
   <link rel="stylesheet" href="styles/section-projects.css?v=heading-scale">
@@ -16,7 +16,7 @@
   <script src="src/records/planner-entries.js?v=entry-selection" defer></script>
   <script src="src/calendar/calendar.js?v=right-entry" defer></script>
   <script src="src/calendar/calendar-deck.js?v=story-review" defer></script>
-  <script src="src/records/task-card.js?v=unified-cards" defer></script>
+  <script src="src/records/task-card.js?v=task-rosette" defer></script>
   <script src="src/records/section-people.js?v=entry-selection" defer></script>
   <script src="src/records/section-projects.js?v=entry-selection" defer></script>
   <script src="src/records/section-tasks.js?v=entry-selection" defer></script>
@@ -79,6 +79,7 @@
       <header class="calendar-note-heading">
         <h2 id="preview-title"></h2>
         <span id="preview-weekday"></span>
+        <span id="preview-progress" aria-live="polite" aria-atomic="true"></span>
       </header>
       <ul class="agenda" id="preview-agenda"></ul>
       <p class="agenda-empty" id="preview-empty" hidden>На этот день дел нет</p>
@@ -114,7 +115,7 @@
     </dialog>
     <dialog class="task-card" id="task-card" aria-labelledby="task-title">
       <header class="task-card-heading">
-        <h2 id="task-title"></h2>
+        <div class="task-heading-label"><button type="button" class="task-check"></button><h2 id="task-title"></h2></div>
         <div class="planner-card-actions" role="group" aria-label="Действия с карточкой задачи">
           <button type="button" class="task-icon task-edit" aria-label="Редактировать задачу" aria-haspopup="dialog">
             <svg aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=card-actions#record-edit"/></svg>
@@ -128,6 +129,7 @@
         </div>
         <p class="task-timing"><time></time><span class="task-undated" hidden>Дата не назначена</span></p>
       </header>
+      <p class="completion-error" role="status"></p>
       <dl class="task-fields">
         <div>
           <dt><span class="task-icon" role="img" tabindex="0" aria-label="Ответственный">
@@ -281,6 +283,15 @@
     </div>
   </main>
 
+  <template id="task-check-icon">
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 40 40">
+      <use href="assets/planner-icons.svg?v=task-rosette#create-rosette"/>
+      <g class="task-check-mark">
+        <circle cx="20" cy="20" r="9" fill="#435d40"/>
+        <path d="m14.7 20 3.6 3.8 7.1-7.7" fill="none" stroke="#fff9e9" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </svg>
+  </template>
   <template id="agenda-arrow">
     <svg class="agenda-arrow" aria-hidden="true" viewBox="0 0 40 40"><use href="assets/planner-icons.svg?v=clear-icons#direction"/></svg>
   </template>

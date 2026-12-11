@@ -18,6 +18,7 @@ const record = {
 
 export const taskSchema = z.object({
   ...record,
+  completed: z.boolean(),
   title: z.string(),
   date: localDateSchema.nullable(),
   time: localTimeSchema.nullable(),
@@ -89,8 +90,9 @@ const taskFields = z.object({
 const requiresDate = (task: { time: string | null; date: string | null }) => !task.time || task.date;
 const missingDateError = { path: ['time'], error: 'Укажите дату, если задано время.' };
 
-export const taskValuesSchema = taskFields.refine(requiresDate, missingDateError);
-export const patchTaskSchema = taskFields.partial().strict()
+const editableTaskFields = taskFields.extend({ completed: z.boolean() });
+export const taskValuesSchema = editableTaskFields.refine(requiresDate, missingDateError);
+export const patchTaskSchema = editableTaskFields.partial().strict()
   .refine(patch => Object.keys(patch).length > 0, 'Укажите поля задачи, которые нужно изменить.');
 
 export const createTaskSchema = taskFields.extend({
