@@ -174,21 +174,76 @@ read -r -p 'Тег целевого образа: ' failed_release
   image_ref=$(docker inspect --format '{{.Config.Image}}' ganesha-planner-app-1) &&
   [[ "$image_ref" == "ganesha-planner:$failed_release" ]] &&
   planner_release "$failed_release" up -d --force-recreate --no-deps --wait --wait-timeout 120 app &&
-  curl -fsS -o /dev/null https://mandala-ganesh.ru/ &&
-  curl -fsS -o /dev/null https://mandala-ganesh.ru/api/planner
+  curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/ &&
+  curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/api/planner
 ```
 
 ### Возврат предыдущего образа
 
-Перед откатом подтвердите совместимость схемы с предыдущей версией. Тег прежнего образа есть в строке `previous image is` журнала выпуска. В сессии восстановления под блокировкой укажите этот тег и проверьте результат.
+Из журнала проблемного выпуска возьмите тег собранного образа. Тег и ID предыдущего образа возьмите из строки `Releasing …; previous image is …` того же запуска.
+
+Выполните блок целиком в сессии восстановления под общей блокировкой. Сопоставьте тег и время создания контейнера с журналами выбранной и более поздних попыток. Один тег может остаться после пересоздания контейнера. Если более поздняя проверка выпуска прошла успешно, в том числе со строкой `Already deployed: …`, прекратите откат по журналу старого сбоя. Повторный запуск может подтвердить работоспособность того же контейнера без пересоздания. Проверьте текущее состояние контейнера, сайта и API. Если сведения о более поздних попытках недоступны или текущий сбой не подтверждён, остановитесь.
+
+Сверьте журнал Prisma и схему рабочей БД с SQL затронутых миграций и требованиями предыдущей версии. Учтите попытки, которые могли изменить схему до замены контейнера. Вводите `yes`, только если удалось подтвердить текущий сбой, однозначно связать контейнер с выбранной попыткой и подтвердить совместимость схемы.
 
 ```bash
-read -r -p 'Тег предыдущего образа: ' rollback_release
-[[ "$rollback_release" =~ ^[0-9a-f]{7,40}$ ]] &&
-  docker image inspect "ganesha-planner:$rollback_release" --format '{{.Id}}' &&
+rollback_planner_release() {
+  local failed_release rollback_release rollback_image_id
+  local snapshot current_snapshot container_id image_ref active_image_id created_at confirmation local_image_id
+  local container=ganesha-planner-app-1
+  local format='{{.Id}} {{.Config.Image}} {{.Image}} {{.Created}}'
+  local -a postgres=(docker compose -f /opt/vps-infra/compose.yaml exec -T -u postgres postgres)
+
+  if ! read -r -p 'Тег образа выпуска для отката: ' failed_release ||
+     ! read -r -p 'Тег предыдущего образа: ' rollback_release ||
+     ! read -r -p 'ID предыдущего образа из журнала: ' rollback_image_id ||
+     [[ ! "$failed_release" =~ ^[0-9a-f]{7,40}$ || ! "$rollback_release" =~ ^[0-9a-f]{7,40}$ ||
+        "$failed_release" == "$rollback_release" || ! "$rollback_image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf '%s\n' 'Откат остановлен. Укажите два разных тега и ID предыдущего образа из журнала.' >&2
+    return 1
+  fi
+
+  if ! snapshot=$(docker container inspect --format "$format" "$container"); then
+    printf '%s\n' 'Откат остановлен. Не удалось прочитать сведения о текущем контейнере.' >&2
+    return 1
+  fi
+  read -r container_id image_ref active_image_id created_at <<< "$snapshot"
+  printf 'Контейнер %s\nОбраз %s (%s)\nВремя создания %s\n' "$container_id" "$image_ref" "$active_image_id" "$created_at"
+  if [[ "$image_ref" != "ganesha-planner:$failed_release" ]]; then
+    printf '%s\n' 'Откат остановлен. Тег текущего контейнера отличается от тега выпуска.' >&2
+    return 1
+  fi
+
+  if ! "${postgres[@]}" psql -X -v ON_ERROR_STOP=1 -d ganesha -c \
+       "SET lock_timeout = '5s'; SELECT migration_name, started_at, finished_at, rolled_back_at FROM public._prisma_migrations ORDER BY started_at;" </dev/null ||
+     ! "${postgres[@]}" pg_dump --schema-only --lock-wait-timeout=5s -d ganesha </dev/null; then
+    printf '%s\n' 'Откат остановлен. Не удалось прочитать журнал миграций или схему рабочей БД.' >&2
+    return 1
+  fi
+
+  if ! IFS= read -r -p 'Сбой актуален, контейнер соответствует попытке, схема совместима. Введите yes: ' confirmation ||
+     [[ "$confirmation" != yes ]]; then
+    printf '%s\n' 'Откат остановлен. Подтвердите актуальность сбоя, соответствие контейнера и совместимость схемы.' >&2
+    return 1
+  fi
+
+  if ! local_image_id=$(docker image inspect --format '{{.Id}}' "ganesha-planner:$rollback_release") ||
+     [[ "$local_image_id" != "$rollback_image_id" ]]; then
+    printf '%s\n' 'Откат остановлен. Предыдущий образ недоступен или его ID отличается от ID в журнале.' >&2
+    return 1
+  fi
+  if ! current_snapshot=$(docker container inspect --format "$format" "$container") ||
+     [[ "$current_snapshot" != "$snapshot" ]]; then
+    printf '%s\n' 'Откат остановлен. Сведения о текущем контейнере изменились или стали недоступны.' >&2
+    return 1
+  fi
+
   planner_release "$rollback_release" up -d --no-deps --wait --wait-timeout 120 app &&
-  planner_release "$rollback_release" ps --all app &&
-  curl -fsS -o /dev/null https://mandala-ganesh.ru/api/planner
+    planner_release "$rollback_release" ps --all app &&
+    curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/ &&
+    curl -fsS --max-time 10 -o /dev/null https://mandala-ganesh.ru/api/planner
+}
+rollback_planner_release
 ```
 
 Сверьте тег и статус здоровья контейнера. Для несовместимой миграции нужен отдельный план восстановления данных. Постоянные тома остаются за инфраструктурным Compose при всех операциях выпуска приложения.
