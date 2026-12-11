@@ -14,16 +14,16 @@
       <use href="#petal" transform="rotate(67.5)"/>
     </g>
   </defs>
-  <g transform="translate(380 160)" fill="none" stroke="#fff" stroke-width="1.22" stroke-linecap="round" stroke-dasharray=".02 4.2">
-    <circle r="389" stroke-opacity=".85"/>
-    <circle r="369" stroke-dasharray=".02 5" stroke-opacity=".83"/>
-    <circle r="320" stroke-opacity=".65"/>
+  <g transform="translate(380 160)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-dasharray=".02 4.2">
+    <circle r="389"/>
+    <circle r="369" stroke-dasharray=".02 5"/>
+    <circle r="320"/>
     <circle r="270"/>
     <circle r="264"/>
-    <circle r="223" stroke-opacity=".75"/>
+    <circle r="223"/>
     <circle r="129"/>
     <circle r="121"/>
-    <circle r="91" stroke-opacity=".7"/>
+    <circle r="91"/>
     <circle r="38"/>
     <circle r="32" stroke-dasharray=".02 3"/>
     <path d="M0-26Q8-13 20-19Q14-7 26 0Q14 7 20 19Q8 13 0 26Q-8 13-20 19Q-14 7-26 0Q-14-7-20-19Q-8-13 0-26Z"/>
