@@ -58,7 +58,9 @@ REVOKE CONNECT ON DATABASE ganesha FROM PUBLIC;
 
 В GitHub Actions Secret `GANESHA_DEPLOY_SSH_KEY` хранится закрытая часть отдельного ключа для выпуска. На VPS этому ключу разрешён только запуск команды выкладки. Переменная `GANESHA_DEPLOY_KNOWN_HOSTS` содержит проверенный открытый ключ SSH-сервера, привязанный к `mandala-ganesh.ru`.
 
-Если изменился `deploy/planner/compose.yaml`, обновите защищённую копию Compose на VPS перед повторным выпуском. Результат и тег образа видны в журнале workflow `Deploy`. После устранения сбоя можно повторно запустить этот workflow из GitHub Actions.
+Статус `ganesha-planner/vps-release-attempt` закрепляет одну автоматическую попытку за SHA и ведёт на её журнал. При сбое устраните причину и перезапустите связанный `Deploy` по этой ссылке. Если статус ещё не появился, найдите завершившийся с ошибкой запуск в **Actions → Deploy** и перезапустите его. Если с первого запуска прошло больше 30 дней, выпустите текущую проверенную ревизию `main` вручную на VPS командой `sudo -n /usr/local/sbin/deploy-ganesha-planner`.
+
+Если изменился `deploy/planner/compose.yaml`, обновите защищённую копию Compose на VPS перед повторным выпуском. Результат и тег образа видны в журнале workflow `Deploy`.
 
 ## Выпуск ежедневника
 
