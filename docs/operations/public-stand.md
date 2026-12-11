@@ -180,14 +180,14 @@ read -r -p 'Тег образа неудачного выпуска: ' failed_re
 
 Работайте в сессии под общей блокировкой. Найдите последнюю попытку со строкой `Releasing …` для полного SHA текущего checkout и подтвердите успешное завершение миграций по журналу этой попытки. Сверьте журналы более поздних попыток и текущее состояние контейнера, сайта и API. Продолжайте, если сбой по-прежнему актуален и его причина устранена. Если в сервисе остался только прежний `app` и он работает, выйдите из сессии и повторите выпуск штатной командой. Это подходит после успешного автоматического отката и при прерывании до создания временной замены. Если после прерванного отката прежний `app` остался в состоянии `created` или `exited`, восстановите целевой выпуск командой ниже.
 
-Возьмите из одной строки `Releasing …; previous image is …` полный SHA выпуска, прежний образ с тегом и его ID. Перед заменой команда сверит образ в конфигурации Compose и проверит статус Prisma для целевого выпуска. Если выпуск или автоматический откат прервались во время замены, Compose может оставить временный контейнер с целевым или прежним образом. Команда сверит образы и удалит только проверенные остановленные временные контейнеры, которые могут помешать Compose.
+Возьмите из одной строки `Releasing …; previous image is …` полный SHA выпуска, прежний образ с тегом и его ID. Перед заменой команда сверит образ в конфигурации Compose и проверит статус Prisma для целевого выпуска. Если выпуск или автоматический откат прервались во время замены, Compose может оставить несколько временных контейнеров с целевым и прежним образами. Команда сверит образы и удалит только проверенные остановленные временные контейнеры, которые могут помешать Compose.
 
 ```bash
 recover_planner_app() {
   local release_sha checkout_sha release_tag target_ref compose_ref target_id previous_ref previous_id confirmation
   local listed id details name image_ref image_id state health oneoff
-  local canonical_id='' named_canonical_id previous_container_id='' previous_container_state=''
-  local -a container_ids=() temporary_ids=() temporary_names=() rollback_temporary_names=()
+  local canonical_id='' named_canonical_id previous_container_state=''
+  local -a container_ids=() temporary_ids=()
 
   if ! IFS= read -r -p 'Полный SHA из строки Releasing: ' release_sha ||
      ! read -r -p 'Прежний образ с тегом и его ID из этой строки: ' previous_ref previous_id ||
@@ -241,7 +241,6 @@ recover_planner_app() {
         continue
       fi
       if [[ "$image_ref" == "$previous_ref" && "$image_id" == "$previous_id" ]]; then
-        previous_container_id=$id
         previous_container_state=$state
         continue
       fi
@@ -251,10 +250,6 @@ recover_planner_app() {
             ( "$image_ref" == "$previous_ref" && "$image_id" == "$previous_id" ) ) &&
           ( "$state" == created || "$state" == exited ) ]]; then
       temporary_ids+=("$id")
-      temporary_names+=("$name")
-      if [[ "$image_ref" == "$previous_ref" && "$image_id" == "$previous_id" ]]; then
-        rollback_temporary_names+=("$name")
-      fi
       continue
     fi
     printf 'Восстановление остановлено. Неожиданный контейнер app %s (%s, %s).\n' "$name" "$image_ref" "$state" >&2
@@ -268,18 +263,9 @@ recover_planner_app() {
     return 1
   fi
 
-  if [[ -n "$canonical_id" ]]; then
-    for name in "${rollback_temporary_names[@]}"; do
-      if [[ "$name" != "/${canonical_id:0:12}_ganesha-planner-app-1" ]]; then
-        printf 'Восстановление остановлено. Временный контейнер отката %s не соответствует текущему app.\n' "$name" >&2
-        return 1
-      fi
-    done
-  fi
-  if [[ -n "$previous_container_id" &&
-        " ${temporary_names[*]} " != *" /${previous_container_id:0:12}_ganesha-planner-app-1 "* &&
-        ( ${#temporary_ids[@]} -ne 0 || ! "$previous_container_state" =~ ^(created|exited)$ ) ]]; then
-    printf '%s\n' 'Восстановление остановлено. У прежнего контейнера нет ожидаемой временной замены.' >&2
+  if [[ -n "$previous_container_state" && ${#temporary_ids[@]} -eq 0 &&
+        ! "$previous_container_state" =~ ^(created|exited)$ ]]; then
+    printf '%s\n' 'Восстановление остановлено. Для прежнего работающего контейнера используйте штатную команду выпуска.' >&2
     return 1
   fi
   if [[ -z "$canonical_id" && ${#temporary_ids[@]} -gt 0 ]]; then
