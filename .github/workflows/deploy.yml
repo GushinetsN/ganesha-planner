@@ -1,0 +1,114 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI, Trivy]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  deploy:
+    name: Выпуск на VPS
+    if: >-
+      github.repository == 'GushinetsN/ganesha-planner' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    concurrency:
+      group: ${{ github.run_attempt == '1' && 'ganesha-planner-vps' || format('ganesha-planner-vps-retry-{0}', github.run_id) }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Проверить и закрепить ревизию выпуска
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Успешная проверка push может заменить ожидающий выпуск.
+          # Сверяем текущую ревизию main независимо от порядка событий.
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+
+          status_context=ganesha-planner/vps-release-attempt
+          status_creator='github-actions[bot]'
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          attempt=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$revision/statuses" |
+            jq -ec --arg context "$status_context" --arg creator "$status_creator" '
+              [first(.[][] | select(.creator.login == $creator and (.context | ascii_downcase) == $context))]
+            ')
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+            if [[ "$attempt" != '[]' ]]; then
+              echo "Автоматическая попытка для $revision уже зарегистрирована"
+              exit 0
+            fi
+          elif ! jq -e --arg url "$run_url" '.[0].target_url == $url' <<< "$attempt" > /dev/null; then
+            echo "Повтор пропущен. Для текущего SHA $revision нет регистрации этого запуска"
+            exit 0
+          fi
+
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$revision/pulls" --paginate --slurp |
+            jq -r --arg sha "$revision" 'any(.[][]; .base.ref == "main" and .merged_at != null and .merge_commit_sha == $sha)')
+          if [[ "$merged" != true ]]; then
+            echo "Ревизия $revision не соответствует влитому PR в main"
+            exit 0
+          fi
+
+          ready=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+            -f branch=main -f event=push -f head_sha="$revision" -F per_page=100 --paginate --slurp |
+            jq -r --arg sha "$revision" '
+              [.[].workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")] as $runs
+              | all(".github/workflows/ci.yml", ".github/workflows/trivy.yml";
+                  . as $path
+                  | ($runs | map(select((.path | split("@")[0]) == $path)) | max_by([.run_number, .run_attempt]))
+                  | .status == "completed" and .conclusion == "success")
+            ')
+          echo "CI и Trivy прошли для $revision: $ready"
+          if [[ "$ready" != true ]]; then
+            exit 0
+          fi
+
+          # Очередь первичных выпусков сериализует регистрацию, повторы используют готовую запись.
+          if [[ "$attempt" == '[]' ]]; then
+            registration=$(gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$revision" \
+              -f context="$status_context" -f state=success -f target_url="$run_url" \
+              -f description='VPS release attempt reserved')
+            if ! jq -e --arg creator "$status_creator" --arg context "$status_context" --arg url "$run_url" \
+              '.creator.login == $creator and .context == $context and .target_url == $url' \
+              <<< "$registration" > /dev/null; then
+              echo "::error::GitHub не подтвердил запись попытки для $revision"
+              exit 1
+            fi
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Выпустить ежедневник
+        if: steps.checks.outputs.revision != ''
+        env:
+          DEPLOY_REVISION: ${{ steps.checks.outputs.revision }}
+          DEPLOY_SSH_KEY: ${{ secrets.GANESHA_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.GANESHA_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          : "${DEPLOY_SSH_KEY:?Задайте секрет GANESHA_DEPLOY_SSH_KEY}"
+          : "${DEPLOY_KNOWN_HOSTS:?Задайте переменную GANESHA_DEPLOY_KNOWN_HOSTS}"
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -f -- "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          ssh -n -T -F /dev/null -i "$ssh_dir/id_ed25519" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+            -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            gushinets@mandala-ganesh.ru "$DEPLOY_REVISION"

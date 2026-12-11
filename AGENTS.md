@@ -13,7 +13,7 @@
 | HTTP-тесты на PostgreSQL | `backend/tests/`, команды в [README API](backend/README.md) |
 | Сквозные тесты в Chromium | `tests/e2e/`, команды в [README фронтенда](frontend/README.md) |
 | План продукта и критерии приёмки | `docs/product/v1.md`, `docs/tasks/` |
-| Публичный стенд на VPS | `Dockerfile`, `deploy/infra/`, `deploy/planner/`, `docs/operations/public-stand.md` |
+| Публичный стенд на VPS и автодеплой | `.github/workflows/deploy.yml`, `Dockerfile`, `deploy/infra/`, `deploy/planner/`, `docs/operations/public-stand.md` |
 
 Пишите README проекта на русском языке. Меняйте зависимости через Bun и сохраняйте `bun.lock`. Обновляйте карту при переносе файлов и подключении новых компонентов.
 
