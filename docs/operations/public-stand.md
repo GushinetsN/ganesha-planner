@@ -18,11 +18,10 @@
 
 Понадобятся SSH-доступ, права администрирования, свободные TCP-порты 80 и 443 и Docker Engine с Compose plugin. Для команд ниже используйте Bash из корня checkout проверенной версии. Проверьте `docker version` и `docker compose version`. Установку для конкретного выпуска Ubuntu описывает [Docker](https://docs.docker.com/engine/install/ubuntu/).
 
-В начале каждой SSH-сессии определите команды для обоих проектов:
+Для команд начальной настройки инфраструктуры определите функцию `infra`.
 
 ```bash
 infra() { sudo docker compose -f /opt/vps-infra/compose.yaml "$@"; }
-planner() { sudo docker compose --env-file deploy/planner/.env -f deploy/planner/compose.yaml "$@"; }
 ```
 
 Общий Compose-проект `vps-infra` храните в отдельном каталоге. Он обслуживает все проекты на VPS. Для первого запуска:
@@ -58,50 +57,44 @@ REVOKE CONNECT ON DATABASE ganesha FROM PUBLIC;
 
 В GitHub Actions Secret `GANESHA_DEPLOY_SSH_KEY` хранится закрытая часть отдельного ключа для выпуска. На VPS этому ключу разрешён только запуск команды выкладки. Переменная `GANESHA_DEPLOY_KNOWN_HOSTS` содержит проверенный открытый ключ SSH-сервера, привязанный к `mandala-ganesh.ru`.
 
-Статус `ganesha-planner/vps-release-attempt` закрепляет одну автоматическую попытку за SHA и ведёт на её журнал. При сбое устраните причину и перезапустите связанный `Deploy` по этой ссылке. Если статус ещё не появился, найдите завершившийся с ошибкой запуск в **Actions → Deploy** и перезапустите его. Если с первого запуска прошло больше 30 дней, выпустите текущую проверенную ревизию `main` вручную на VPS командой `sudo -n /usr/local/sbin/deploy-ganesha-planner`.
+Статус `ganesha-planner/vps-release-attempt` закрепляет SHA за запуском до SSH и ведёт на его журнал. Если выпуск завершился ошибкой, устраните причину и перезапустите этот `Deploy` по ссылке из статуса. Повтор проходит для исходного SHA, пока он остаётся в `main` и обе проверки успешны. После смены `main` workflow сообщит о пропуске.
 
-Если изменился `deploy/planner/compose.yaml`, обновите защищённую копию Compose на VPS перед повторным выпуском. Результат и тег образа видны в журнале workflow `Deploy`.
+При сбое до регистрации или по истечении 30 дней с первого запуска можно выпустить текущий проверенный `main` [штатной ручной командой](#выпуск-ежедневника).
+
+Если изменился `deploy/planner/compose.yaml`, обновите защищённую копию `/etc/ganesha-planner/compose.yaml` [под общей блокировкой](#восстановление-на-vps) перед повторным выпуском. Результат и тег образа видны в журнале workflow `Deploy`.
 
 ## Выпуск ежедневника
 
-При первом выпуске создайте из `deploy/planner/.env.example` файл `deploy/planner/.env` с правами `0600`. Укажите пароль роли в `DATABASE_URL`. Для следующих выпусков сохраняйте этот файл и пароль. В `APP_VERSION` укажите результат `git rev-parse --short HEAD` для проверенной ревизии. Собирайте образ из чистого checkout этой ревизии.
+Для штатного ручного выпуска на настроенном VPS выполните команду.
 
 ```bash
+sudo -n /usr/local/sbin/deploy-ganesha-planner
+```
+
+Команда проверяет CI и Trivy для текущего `main`, действует под общей с автодеплоем блокировкой и использует защищённые `/etc/ganesha-planner/app.env` и `/etc/ganesha-planner/compose.yaml`. Тег образа и результат проверки сайта и API видны в выводе команды.
+
+## Первый выпуск на новом VPS
+
+На новом VPS перед установкой серверной команды создайте из `deploy/planner/.env.example` файл `deploy/planner/.env` с правами `0600`. Укажите пароль роли в `DATABASE_URL`. В `APP_VERSION` укажите результат `git rev-parse --short HEAD` для проверенной ревизии. Собирайте образ из чистого checkout этой ревизии.
+
+```bash
+bootstrap_planner() { sudo docker compose --env-file deploy/planner/.env -f deploy/planner/compose.yaml "$@"; }
 release=$(git rev-parse --short HEAD)
 grep -Fxq "APP_VERSION=$release" deploy/planner/.env &&
   sudo docker build -t "ganesha-planner:$release" . &&
-  planner config -q &&
-  planner run --rm --no-deps app bun run db:deploy &&
-  planner up -d --wait --wait-timeout 120 app
+  bootstrap_planner config -q &&
+  bootstrap_planner run --rm --no-deps app bun run db:deploy &&
+  bootstrap_planner up -d --wait --wait-timeout 120 app
 ```
 
-Четыре исходные миграции создают таблицы и служебную строку ежедневника. При ошибке сборки или миграции цепочка останавливается до замены работающего контейнера. Вывод `planner ps` показывает состояние приложения. Для диагностики выполните `planner logs --tail 50 app`. Образ проверяет доступность БД через чтение снимка.
-
-### Если миграция завершилась ошибкой
-
-Сохраните вывод одноразовой команды `db:deploy`. При отказе подключения до начала миграции (например, `P1000`) исправьте параметры доступа и повторите всю цепочку выпуска.
-
-Если SQL уже выполнялся (`P3018`), Prisma сохраняет ошибку. Следующий `db:deploy` может вернуть `P3009` даже после исправления данных. Посмотрите имя и журнал незавершённой миграции:
-
-```bash
-infra exec -T -u postgres postgres psql -d ganesha -c \
-  'SELECT migration_name, logs FROM public._prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL;'
-```
-
-Миграция `20261128010000_unicode_directory_names` выполняется в одном атомарном блоке. Если она остановилась из-за совпадающих имён, проверьте, что функция `public.directory_name_key(text)` отсутствует, а столбец `name_key` по-прежнему есть в `public.projects` и `public.people`. Переименуйте конфликтующие записи по ID из журнала, согласовав новые имена с владельцем. Затем отметьте откат этой миграции:
-
-```bash
-planner run --rm --no-deps app bun run --cwd backend --bun prisma migrate resolve --rolled-back 20261128010000_unicode_directory_names
-```
-
-После успешного `resolve` повторите всю цепочку выпуска. Команда `resolve` меняет только журнал Prisma. Для другой миграции сначала сверьте фактическую схему и данные с её SQL. При частичном применении требуется план восстановления с учётом уже выполненных шагов. [Подробности миграции имён](../../backend/README.md#запуск-и-миграции)
+Четыре исходные миграции создают таблицы и служебную строку ежедневника. При ошибке сборки или миграции цепочка останавливается до замены работающего контейнера. Вывод `bootstrap_planner ps` показывает состояние приложения. Для диагностики выполните `bootstrap_planner logs --tail 50 app`. Образ проверяет доступность БД через чтение снимка.
 
 ### Проверка перед первой публикацией
 
 Пока Caddy остановлен, выполните:
 
 ```bash
-planner exec -T app bun -e '
+bootstrap_planner exec -T app bun -e '
   const response = await fetch("http://127.0.0.1:3000/api/planner");
   if (response.status !== 200) throw Error("HTTP " + response.status);
   const s = await response.json();
@@ -113,7 +106,7 @@ planner exec -T app bun -e '
 '
 ```
 
-Эта проверка пустой базы нужна только перед первым открытием. При повторном выпуске выполните `planner ps --all app`: в столбце `IMAGE` указан образ контейнера, а `(healthy)` в `STATUS` означает, что приложение отвечает на запрос к `/api/planner`. Если миграция завершилась ошибкой, этот статус относится к прежней версии. [Порядок восстановления после ошибки миграции](#если-миграция-завершилась-ошибкой)
+Эта проверка пустой базы нужна только перед первым открытием. `bootstrap_planner ps --all app` показывает тег образа и статус здоровья контейнера. При сбое первой миграции сохраните вывод `db:deploy`. Для диагностики новой базы используйте `infra` и `bootstrap_planner`. Перед повтором сверьте фактическую схему с SQL миграции.
 
 ### DNS и HTTPS
 
@@ -125,17 +118,77 @@ infra run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile &&
 infra logs --tail 50 caddy
 ```
 
-С внешней машины проверьте `curl -sSI http://mandala-ganesh.ru/` → 308 на HTTPS, `curl -fsS https://mandala-ganesh.ru/` → HTML и `curl -fsS https://mandala-ganesh.ru/api/planner` → JSON. Используйте обычную проверку сертификата. Откройте страницу на телефоне. У `app` и `postgres` в выводе `planner ps` и `infra ps` должны отсутствовать привязки портов к хосту. На публичных адресах VPS подключения к TCP 3000 и 5432 должны отклоняться или истекать по тайм-ауту. [Автоматический HTTPS в Caddy](https://caddyserver.com/docs/automatic-https)
+С внешней машины проверьте `curl -sSI http://mandala-ganesh.ru/` → 308 на HTTPS, `curl -fsS https://mandala-ganesh.ru/` → HTML и `curl -fsS https://mandala-ganesh.ru/api/planner` → JSON. Используйте обычную проверку сертификата. Откройте страницу на телефоне. У `app` и `postgres` в выводе `bootstrap_planner ps` и `infra ps` должны отсутствовать привязки портов к хосту. На публичных адресах VPS подключения к TCP 3000 и 5432 должны отклоняться или истекать по тайм-ауту. [Автоматический HTTPS в Caddy](https://caddyserver.com/docs/automatic-https)
 
-### Обновление и возврат предыдущего образа
+## Восстановление на VPS
 
-Перед обновлением работающего стенда сохраните образ на хосте и запишите строку для отката. Команда берёт тег у запущенного контейнера:
+Для ручной правки защищённой конфигурации, исправления миграции или отката откройте сессию администратора с той же блокировкой, которую использует команда выкладки.
 
 ```bash
-image_ref=$(sudo docker inspect --format '{{.Config.Image}}' "$(planner ps -q app)") &&
-  printf 'APP_VERSION=%s\n' "${image_ref#ganesha-planner:}"
+sudo /usr/bin/flock --exclusive --close /etc/ganesha-planner/.deploy.lock /bin/bash --noprofile --norc
 ```
 
-Например, для образа `ganesha-planner:452c295` команда выведет `APP_VERSION=452c295`. Проверьте совместимость изменений схемы с предыдущей версией. Для обновления используйте команды из раздела «Выпуск ежедневника» с тегом новой ревизии.
+В этой сессии определите функцию для запуска Compose с указанным тегом образа.
 
-Если новую версию нужно снять и текущая схема совместима со старой, замените строку `APP_VERSION` в `deploy/planner/.env` сохранённой строкой. Выполните `planner up -d --wait --wait-timeout 120 app`, сверьте образ в `planner ps --all app` и прочитайте `/api/planner`. Для несовместимой миграции нужен отдельный план восстановления данных. Постоянные тома остаются за инфраструктурным Compose при всех операциях выпуска приложения.
+```bash
+planner_release() {
+  local version="$1"
+  shift
+  APP_VERSION="$version" /usr/bin/docker compose --project-name ganesha-planner \
+    --project-directory /etc/ganesha-planner \
+    --env-file /etc/ganesha-planner/app.env -f /etc/ganesha-planner/compose.yaml "$@"
+}
+```
+
+После восстановления завершите сессию командой `exit`. Чтобы повторить штатный выпуск после исправления, запустите его после освобождения блокировки.
+
+### Если миграция завершилась ошибкой
+
+Сохраните код Prisma из журнала выпуска. При отказе подключения до начала миграции (например, `P1000`) исправьте параметры в защищённом `/etc/ganesha-planner/app.env` под блокировкой. Затем завершите сессию восстановления и повторите выпуск.
+
+Если SQL уже выполнялся (`P3018`), Prisma сохраняет ошибку. Следующий `db:deploy` может вернуть `P3009` даже после исправления данных. Посмотрите имя и журнал незавершённой миграции из сессии восстановления.
+
+```bash
+docker compose -f /opt/vps-infra/compose.yaml exec -T -u postgres postgres psql -d ganesha -c \
+  'SELECT migration_name, logs FROM public._prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL;'
+```
+
+Миграция `20261128010000_unicode_directory_names` выполняется в одном атомарном блоке. Если она остановилась из-за совпадающих имён, проверьте, что функция `public.directory_name_key(text)` отсутствует, а столбец `name_key` по-прежнему есть в `public.projects` и `public.people`. Переименуйте конфликтующие записи по ID из журнала, согласовав новые имена с владельцем. Затем возьмите тег образа из журнала неудачной сборки и отметьте откат миграции.
+
+```bash
+read -r -p 'Тег образа неудачного выпуска: ' failed_release
+[[ "$failed_release" =~ ^[0-9a-f]{7,40}$ ]] &&
+  planner_release "$failed_release" run --rm --no-deps -T app \
+    bun run --cwd backend --bun prisma migrate resolve --rolled-back 20261128010000_unicode_directory_names
+```
+
+Команда `resolve` меняет только журнал Prisma. Для другой миграции сначала сверьте фактическую схему и данные с её SQL. При частичном применении требуется план восстановления с учётом уже выполненных шагов. После успешного восстановления выйдите из сессии и повторите выпуск. [Подробности миграции имён](../../backend/README.md#запуск-и-миграции)
+
+### Если контейнер нового выпуска не прошёл проверку здоровья
+
+Если миграции завершились успешно и контейнер уже использует новый образ, исправьте конфигурацию в сессии под блокировкой. Возьмите тег целевого образа из журнала проверенного выпуска. Команды сверяют его с образом контейнера, пересоздают только `app` с исправленной конфигурацией и проверяют сайт и API.
+
+```bash
+read -r -p 'Тег целевого образа: ' failed_release
+[[ "$failed_release" =~ ^[0-9a-f]{7,40}$ ]] &&
+  image_ref=$(docker inspect --format '{{.Config.Image}}' ganesha-planner-app-1) &&
+  [[ "$image_ref" == "ganesha-planner:$failed_release" ]] &&
+  planner_release "$failed_release" up -d --force-recreate --no-deps --wait --wait-timeout 120 app &&
+  curl -fsS -o /dev/null https://mandala-ganesh.ru/ &&
+  curl -fsS -o /dev/null https://mandala-ganesh.ru/api/planner
+```
+
+### Возврат предыдущего образа
+
+Перед откатом подтвердите совместимость схемы с предыдущей версией. Тег прежнего образа есть в строке `previous image is` журнала выпуска. В сессии восстановления под блокировкой укажите этот тег и проверьте результат.
+
+```bash
+read -r -p 'Тег предыдущего образа: ' rollback_release
+[[ "$rollback_release" =~ ^[0-9a-f]{7,40}$ ]] &&
+  docker image inspect "ganesha-planner:$rollback_release" --format '{{.Id}}' &&
+  planner_release "$rollback_release" up -d --no-deps --wait --wait-timeout 120 app &&
+  planner_release "$rollback_release" ps --all app &&
+  curl -fsS -o /dev/null https://mandala-ganesh.ru/api/planner
+```
+
+Сверьте тег и статус здоровья контейнера. Для несовместимой миграции нужен отдельный план восстановления данных. Постоянные тома остаются за инфраструктурным Compose при всех операциях выпуска приложения.
