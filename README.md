@@ -33,10 +33,12 @@ bun run dev
 
 Trivy проверяет pull request в `main`, каждый push в `main` и раз в сутки сверяет текущий код с обновлённой базой уязвимостей. Он читает корневой `bun.lock` со всеми workspace и dev-зависимостями, ищет секреты и ошибки в поддерживаемых инфраструктурных файлах. В журнале видны находки всех уровней. При HIGH или CRITICAL проверка завершается ошибкой.
 
-До выхода стабильного релиза с исправлением Bun-парсера CI использует официальную сборку Trivy из `main`, закреплённую по digest. Эту же сборку можно запустить из корня проекта через Docker. [Исправление парсера](https://github.com/aquasecurity/trivy/pull/11071) · [Сборка Trivy](https://github.com/aquasecurity/trivy/actions/runs/45805456946)
+В **Actions → Trivy → запуск → Artifacts** можно скачать `trivy-report` в течение 14 дней. Отчёт содержит типы проверенных файлов, количество пакетов, идентификаторы находок, уровни и версии. Пути, фрагменты кода и значения секретов в него не попадают. Загрузка отчёта выполняется до проверки порога HIGH/CRITICAL.
+
+CI использует [Trivy 0.77.0](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0) с [исправлением парсера Bun](https://github.com/aquasecurity/trivy/pull/11071). Для локальной проверки запустите тот же образ из корня проекта.
 
 ```sh
-image=ghcr.io/aquasecurity/trivy@sha256:67fe6ce6e2fa1961f22c79703575d97837f7084db61c08fc9912e6237b458eba
+image=ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 docker run --rm --mount "type=bind,source=$PWD,target=/repo,readonly" --workdir /repo "$image" \
   fs --scanners vuln,secret,misconfig --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 .
 ```
