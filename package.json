@@ -16,7 +16,8 @@
   },
   "overrides": {
     "cross-spawn": "7.1.2",
-    "effect": "3.22.1"
+    "effect": "3.22.1",
+    "mysql2": "3.25.0"
   },
   "devDependencies": {
     "playwright": "1.65.1"

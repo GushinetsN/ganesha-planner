@@ -14,7 +14,7 @@
     "@ganesha-planner/contracts": "workspace:*",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
-    "hono": "^4.13.23"
+    "hono": "^4.13.28"
   },
   "devDependencies": {
     "@types/bun": "^1.4.3",
